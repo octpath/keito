@@ -1,0 +1,45 @@
+[project]
+name = "keito"
+version = "0.1.0"
+description = "KEITO (Knit Editable Image & Texture Orchestrator) — Yarn-level 3D knitting simulator, JIS chart editor, and Blender Cycles studio"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "octpath" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.165.2",
+    "numpy>=2.4.6",
+    "plotly>=7.2.0",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "torch>=2.15.0",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[project.scripts]
+keito = "keito.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

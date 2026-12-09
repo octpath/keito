@@ -1,0 +1,63 @@
+schema_version: 1
+id: long_gradient_cake_dk
+name: ロングピッチ・グラデーションケーキ（合太・1玉完結）
+description: >
+  1玉150g・375mで5色がゆっくり片道変化する超ロングピッチのグラデーションヤーン。
+  1サイクル3Dプレビューでは自動縮小（1/20）で全体の移り変わりを軽快に確認できます。
+
+color:
+  pattern: gradient
+  stops:
+    - color: "#27475E"
+      length_m: 75.0
+    - color: "#3F7C85"
+      length_m: 75.0
+    - color: "#87B09F"
+      length_m: 75.0
+    - color: "#D9B372"
+      length_m: 75.0
+    - color: "#B85C4B"
+      length_m: 75.0
+  transition: 0.65
+  repeat_mode: clamp
+  start_offset: 0.0
+  variation: 0.04
+
+thickness:
+  diameter_mm: 2.50
+  plump: false
+  compressibility: 0.52
+  elasticity: 0.74
+  slub:
+    amplitude: 0.0
+    pitch_mm: 30.0
+    irregularity: 0.3
+    affect_physics: false
+
+gauge:
+  mode: absolute
+  stitches_per_10cm: 21.0
+  rows_per_10cm: 28.0
+
+surface:
+  fuzz:
+    density: 0.32
+    length_mm: 1.6
+  luster:
+    roughness: 0.79
+    sheen: 0.58
+  twist:
+    plies: 4
+    pitch_mm: 7.5
+    direction: S
+    definition: 0.62
+
+label_spec:
+  ball_weight_g: 150.0
+  ball_length_m: 375.0
+  spinning_style: standard
+  fibers:
+    - fiber: acrylic
+      percent: 80.0
+    - fiber: wool
+      percent: 20.0

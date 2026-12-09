@@ -1,0 +1,35 @@
+schema_version: 1
+id: wool_solid_aran
+name: Natural Merino Aran (Solid)
+description: Classic 4-ply worsted-spun merino wool in unbleached ecru.
+
+color:
+  pattern: solid
+  base_color: "#EFE6D5"
+  variation: 0.05
+
+thickness:
+  diameter_mm: 2.6
+  slub:
+    amplitude: 0.0
+    pitch_mm: 30.0
+    irregularity: 0.3
+    affect_physics: false
+
+gauge:
+  mode: absolute
+  stitches_per_10cm: 18.0
+  rows_per_10cm: 24.0
+
+surface:
+  fuzz:
+    density: 0.10
+    length_mm: 0.85
+  luster:
+    roughness: 0.78
+    sheen: 0.55
+  twist:
+    plies: 4
+    pitch_mm: 7.5
+    direction: S
+    definition: 0.70

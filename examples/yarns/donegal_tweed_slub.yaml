@@ -1,0 +1,45 @@
+schema_version: 1
+id: donegal_tweed_slub
+name: Donegal Oatmeal Tweed (Slub)
+description: Rustic tweed woolen-spun yarn with colorful neps and gentle slub thickness variation.
+
+color:
+  pattern: tweed
+  base_color: "#C9BDA6"
+  base_variation: 0.07
+  nep_colors:
+    - "#7A3B2E"
+    - "#2F4858"
+    - "#C48F36"
+  nep_weights:
+    - 0.45
+    - 0.35
+    - 0.20
+  nep_size_mm: 1.8
+  nep_frequency: 0.30
+
+thickness:
+  diameter_mm: 3.0
+  slub:
+    amplitude: 0.25
+    pitch_mm: 38.0
+    irregularity: 0.55
+    affect_physics: false
+
+gauge:
+  mode: absolute
+  stitches_per_10cm: 16.0
+  rows_per_10cm: 22.0
+
+surface:
+  fuzz:
+    density: 0.22
+    length_mm: 1.15
+  luster:
+    roughness: 0.85
+    sheen: 0.45
+  twist:
+    plies: 2
+    pitch_mm: 9.0
+    direction: S
+    definition: 0.45

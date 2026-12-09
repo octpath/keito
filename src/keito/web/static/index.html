@@ -1,0 +1,1014 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KEITO Studio — マイ糸帳 &amp; 3D編み地プレビュー</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">🧶</span>
+      <div>
+        <div class="brand-title">KEITO Studio</div>
+        <div class="brand-sub">Knit Editable Image &amp; Texture Orchestrator</div>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" role="tablist" aria-label="ワークスペース切替">
+      <button class="nav-tab is-active" id="tabBtnYarn" data-tab="yarn" role="tab" aria-selected="true">
+        🧶 マイ糸帳（糸設定エディタ）
+      </button>
+      <button class="nav-tab" id="tabBtnChart" data-tab="chart" role="tab" aria-selected="false">
+        📐 編み図エディタ（JIS記号）
+      </button>
+    </nav>
+
+    <div class="hw-status" id="hwStatus" title="ハードウェア・レンダラー状態">
+      <span class="status-dot"></span>
+      <span id="hwStatusText">接続中...</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- ================================================================ -->
+    <!-- Tab 1: My Yarn Book (Yarn Config Editor + Live Previews)         -->
+    <!-- ================================================================ -->
+    <section id="panelYarn" class="tab-panel is-active">
+      <div class="studio-grid">
+        <!-- LEFT PANE: Yarn Selector + Basic/Advanced Parameter Editor -->
+        <aside class="editor-pane card">
+          <div class="library-bar">
+            <label class="field-label" for="yarnSelect">糸プリセット / マイ糸</label>
+            <div class="library-controls">
+              <select id="yarnSelect" class="select-input"></select>
+              <button type="button" id="btnSave" class="btn btn-primary">別名でマイ糸に保存</button>
+              <button type="button" id="btnDuplicate" class="btn btn-ghost" title="現在の設定をコピーして新しいマイ糸として編集">コピー作成</button>
+              <button type="button" id="btnDelete" class="btn btn-danger" title="マイ糸を削除（プリセットは保護）" disabled>削除</button>
+              <button type="button" id="btnYamlModal" class="btn btn-ghost" title="YAMLの確認・コピー・ダウンロード">YAML</button>
+            </div>
+            <div class="library-meta">
+              <span id="yarnSourceBadge" class="pill pill-muted">プリセット</span>
+              <span id="saveToast" class="toast-msg" aria-live="polite"></span>
+            </div>
+          </div>
+
+          <div id="validationAlert" class="alert-error" hidden></div>
+
+          <form id="yarnForm" class="yarn-form" autocomplete="off">
+            <!-- ============================================================ -->
+            <!-- Card 1: Basic Info                                           -->
+            <!-- ============================================================ -->
+            <section class="editor-card" id="cardBasic">
+              <div class="editor-card-head">
+                <span class="editor-card-title">基本情報</span>
+              </div>
+              <label class="field">
+                <span class="field-label">糸の名前</span>
+                <input type="text" id="yarnName" class="text-input" placeholder="例：ふんわり生成りメリノ" required />
+              </label>
+              <details class="meta-details" id="metaDetails">
+                <summary class="meta-details-summary">保存ID・メモ・物理キー</summary>
+                <div class="meta-details-body">
+                  <label class="field">
+                    <span class="sub-label">保存ファイルID（任意・空欄なら自動生成）</span>
+                    <input type="text" id="yarnId" class="text-input mono" placeholder="空欄で自動生成（例: my_yarn_2）" />
+                  </label>
+                  <label class="field">
+                    <span class="sub-label">メモ</span>
+                    <textarea id="yarnDescription" class="textarea-input" rows="2" placeholder="糸の素材や使用用途のメモ..."></textarea>
+                  </label>
+                  <div class="debug-meta-row mono">
+                    <span>内部物理キー</span>
+                    <span id="physicsKeyDisplay">—</span>
+                  </div>
+                </div>
+              </details>
+            </section>
+
+            <!-- ============================================================ -->
+            <!-- Card 2: Color Settings (Independent Module)                  -->
+            <!-- ============================================================ -->
+            <section class="editor-card" id="cardColor">
+              <div class="editor-card-head">
+                <span class="editor-card-title">🎨 カラー設定</span>
+                <span class="pill pill-muted">見た目専用</span>
+              </div>
+
+              <div class="segmented four-col" id="colorPatternSeg">
+                <button type="button" class="seg-btn is-active" data-pattern="solid">単色</button>
+                <button type="button" class="seg-btn" data-pattern="melange">杢</button>
+                <button type="button" class="seg-btn" data-pattern="tweed">ツイード</button>
+                <button type="button" class="seg-btn" data-pattern="gradient">段染め・グラデ</button>
+              </div>
+
+              <!-- Solid Color Controls -->
+              <div id="colorSolidBox" class="sub-box color-sub-box">
+                <div class="color-item">
+                  <span class="sub-label">ベース色</span>
+                  <input type="color" id="solidBaseColor" class="color-picker" value="#efe6d5" />
+                  <input type="text" id="solidBaseHex" class="text-input mono hex-input" value="#efe6d5" />
+                </div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">自然な色ムラ</span>
+                  <input type="range" id="solidVariation" min="0.0" max="0.25" step="0.01" value="0.05" />
+                  <span id="solidVariationVal" class="mono val-sm">0.05</span>
+                </div>
+              </div>
+
+              <!-- Melange Color Controls -->
+              <div id="colorMelangeBox" class="sub-box color-sub-box" hidden>
+                <div class="sub-box-head">
+                  <span class="sub-label">ブレンド色と配合比（自動100%正規化・最大4色）</span>
+                  <button type="button" id="btnAddMelangeColor" class="btn btn-xs btn-ghost">+ 色を追加</button>
+                </div>
+                <div id="melangeList" class="color-list"></div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">杢の粗さ</span>
+                  <input type="range" id="melangeGranularity" min="0.0" max="1.0" step="0.05" value="0.35" />
+                  <span id="melangeGranularityVal" class="mono val-sm">0.35</span>
+                </div>
+              </div>
+
+              <!-- Tweed Color Controls -->
+              <div id="colorTweedBox" class="sub-box color-sub-box" hidden>
+                <div class="color-item">
+                  <span class="sub-label">地色</span>
+                  <input type="color" id="tweedBaseColor" class="color-picker" value="#c9bda6" />
+                  <input type="text" id="tweedBaseHex" class="text-input mono hex-input" value="#c9bda6" />
+                </div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">地色のムラ</span>
+                  <input type="range" id="tweedBaseVariation" min="0.0" max="0.25" step="0.01" value="0.04" />
+                  <span id="tweedBaseVariationVal" class="mono val-sm">0.04</span>
+                </div>
+                <div class="sub-box-head" style="margin-top: 2px;">
+                  <span class="sub-label">ネップ（粒）の色（最大3色）</span>
+                  <button type="button" id="btnAddTweedNep" class="btn btn-xs btn-ghost">+ ネップ色</button>
+                </div>
+                <div id="tweedNepList" class="color-list"></div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">ネップ粒径</span>
+                  <input type="range" id="tweedNepSize" min="0.3" max="4.0" step="0.1" value="1.5" />
+                  <span id="tweedNepSizeVal" class="mono val-sm">1.5 mm</span>
+                </div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">ネップ頻度</span>
+                  <input type="range" id="tweedNepFreq" min="0.0" max="1.0" step="0.02" value="0.25" />
+                  <span id="tweedNepFreqVal" class="mono val-sm">0.25</span>
+                </div>
+              </div>
+
+              <!-- Gradient / Variegated Dyeing Controls -->
+              <div id="colorGradientBox" class="sub-box color-sub-box" hidden>
+                <div class="gradient-ribbon-wrap">
+                  <canvas id="gradientRibbonCanvas" class="gradient-ribbon-canvas" width="380" height="28"></canvas>
+                  <div id="gradientRibbonCaption" class="sub-label mono gradient-ribbon-caption">
+                    1サイクル配色プレビュー（Oklab補間）
+                  </div>
+                </div>
+
+                <div class="sub-box-head">
+                  <span class="sub-label">色と区間長 [m]（2〜10色）</span>
+                  <div class="chip-group">
+                    <button type="button" id="btnGradientEqualize" class="btn btn-xs btn-ghost" title="すべての色の区間長を平均値に均等揃えします">長さを均等揃え</button>
+                    <button type="button" id="btnAddGradientStop" class="btn btn-xs btn-ghost">+ 色を追加</button>
+                  </div>
+                </div>
+                <div id="gradientStopList" class="color-list"></div>
+                <div id="gradientTotalSummary" class="gradient-total-summary mono">
+                  1サイクル合計: 14.0 m（4色・循環）
+                </div>
+
+                <div class="field">
+                  <span class="sub-label">繰り返し方式</span>
+                  <div class="segmented" id="gradientRepeatSeg">
+                    <button type="button" class="seg-btn is-active" data-repeat="cycle">循環 A→B→C→A</button>
+                    <button type="button" class="seg-btn" data-repeat="ping_pong">折り返し A→B→C→B→A</button>
+                    <button type="button" class="seg-btn" data-repeat="clamp">片道（1玉完結）</button>
+                  </div>
+                </div>
+
+                <div class="slider-sub-row">
+                  <span class="sub-label">境界ぼかし強度</span>
+                  <input type="range" id="gradientTransition" min="0" max="100" step="1" value="45" />
+                  <span id="gradientTransitionVal" class="mono val-sm">45%</span>
+                </div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">編み始め位置</span>
+                  <input type="range" id="gradientStartOffset" min="0" max="99" step="1" value="0" />
+                  <span id="gradientStartOffsetVal" class="mono val-sm">0%</span>
+                </div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">自然な色ムラ</span>
+                  <input type="range" id="gradientVariation" min="0.0" max="0.25" step="0.01" value="0.04" />
+                  <span id="gradientVariationVal" class="mono val-sm">0.04</span>
+                </div>
+
+                <div class="gradient-preview-box">
+                  <div class="field-row gradient-preview-row">
+                    <label class="field">
+                      <span class="sub-label">プレビュー縮尺</span>
+                      <select id="gradientPreviewScale" class="select-input">
+                        <option value="auto" selected>自動（快適サイズに縮小）</option>
+                        <option value="1">実寸 (1/1)</option>
+                        <option value="2">1/2 ピッチ</option>
+                        <option value="5">1/5 ピッチ</option>
+                        <option value="10">1/10 ピッチ</option>
+                        <option value="20">1/20 ピッチ</option>
+                        <option value="50">1/50 ピッチ</option>
+                      </select>
+                    </label>
+                    <button type="button" id="btnRenderGradientCycle" class="btn btn-accent gradient-preview-btn">
+                      🧶 1サイクルをメリヤス3Dプレビュー
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ============================================================ -->
+            <!-- Card 3: Thickness, Gauge & Mechanics (3 Mutually Exclusive)  -->
+            <!-- ============================================================ -->
+            <section class="editor-card" id="cardSpec">
+              <div class="editor-card-head">
+                <span class="editor-card-title">📐 太さ・ゲージ・物性</span>
+                <span id="specModeBadge" class="pill pill-muted">かんたんゲージ</span>
+              </div>
+
+              <div class="segmented spec-mode-seg" id="specModeSeg" role="tablist" aria-label="太さ・ゲージ設定モード">
+                <button type="button" class="seg-btn" data-spec-mode="label" role="tab">🏷️ 市販ラベルから</button>
+                <button type="button" class="seg-btn is-active" data-spec-mode="simple" role="tab">📏 かんたんゲージ</button>
+                <button type="button" class="seg-btn" data-spec-mode="manual" role="tab">🔧 カスタム手動</button>
+              </div>
+
+              <!-- Mode A: Commercial Yarn Label -->
+              <div id="specPanelLabel" class="spec-mode-panel" hidden>
+                <p class="mode-caption">
+                  市販ラベル記載の10cmゲージ・玉の重さ・糸長・混率から有効太さと空気含有率・物性を自動逆算して保存します。
+                </p>
+
+                <div class="field-row two-col">
+                  <label class="field">
+                    <span class="sub-label">標準ゲージ 目数 / 10cm</span>
+                    <input type="number" id="labelGaugeStitches" class="text-input mono" min="4" max="80" step="0.5" value="19" />
+                  </label>
+                  <label class="field">
+                    <span class="sub-label">標準ゲージ 段数 / 10cm</span>
+                    <input type="number" id="labelGaugeRows" class="text-input mono" min="4" max="120" step="0.5" value="26" />
+                  </label>
+                </div>
+
+                <div class="field-row three-col">
+                  <label class="field">
+                    <span class="sub-label">玉の重さ (g)</span>
+                    <input type="number" id="labelWeightG" class="text-input mono" min="1" max="1000" step="1" value="25" />
+                  </label>
+                  <label class="field">
+                    <span class="sub-label">糸長 (m)</span>
+                    <input type="number" id="labelLengthM" class="text-input mono" min="1" max="5000" step="1" value="44" />
+                  </label>
+                  <label class="field">
+                    <span class="sub-label">紡績・風合い</span>
+                    <select id="labelSpinningStyle" class="select-input">
+                      <option value="crisp">すっきり強撚</option>
+                      <option value="standard" selected>標準</option>
+                      <option value="bulky">ふっくらバルキー</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="field">
+                  <div class="sub-box-head">
+                    <span class="sub-label">素材混率（合計100%に自動正規化・最大4素材）</span>
+                    <button type="button" id="btnAddLabelFiber" class="btn btn-xs btn-ghost">+ 素材追加</button>
+                  </div>
+                  <div class="chip-group blend-chip-row">
+                    <button type="button" class="chip-btn" data-blend-preset="wool100">ウール100%</button>
+                    <button type="button" class="chip-btn" data-blend-preset="bulky_acrylic">アクリル85・ウール15</button>
+                    <button type="button" class="chip-btn" data-blend-preset="cotton100">コットン100%</button>
+                    <button type="button" class="chip-btn" data-blend-preset="wool_alpaca">ウール70・アルパカ30</button>
+                    <button type="button" class="chip-btn" data-blend-preset="wool_mohair">ウール60・モヘア40</button>
+                  </div>
+                  <div id="labelFiberList" class="fiber-list"></div>
+                </div>
+
+                <div id="labelPhysicsBadge" class="label-physics-badge mono">
+                  市販ラベルの線密度・純繊維径・空気含有率を計算中...
+                </div>
+
+                <!-- In-Mode Effective Diameter Fine-Tune -->
+                <div class="sub-box label-diameter-box">
+                  <div class="slider-head">
+                    <span class="sub-label">適用中の有効太さ</span>
+                    <span id="labelDiameterSummary" class="mono val-sm">推奨 2.74 mm</span>
+                  </div>
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="labelOverrideDiameter" />
+                    <span>有効太さを微調整する（推奨値を保持したまま調整）</span>
+                  </label>
+                  <div id="labelOverrideBox" class="override-controls" hidden>
+                    <div class="diameter-dual-row">
+                      <input type="range" id="labelDiameterSlider" min="0.8" max="6.0" step="0.01" value="2.74" />
+                      <input type="number" id="labelDiameterInput" class="text-input mono num-sm" min="0.5" max="12.0" step="0.01" value="2.74" />
+                      <span class="sub-label">mm</span>
+                    </div>
+                    <div class="override-actions">
+                      <button type="button" id="btnLabelResetDiameter" class="btn btn-xs btn-ghost">推奨値に戻す</button>
+                    </div>
+                  </div>
+                </div>
+
+                <button type="button" id="btnApplyLabelSurface" class="btn btn-xs btn-accent-soft btn-full">
+                  ✨ 素材混率から毛羽・光沢・撚りの初期値をセット
+                </button>
+              </div>
+
+              <!-- Mode B: Simple Gauge -->
+              <div id="specPanelSimple" class="spec-mode-panel">
+                <p class="mode-caption">
+                  市販毛糸の太さ区分・10cmゲージと3段階の風合いから、有効太さと柔らかさを自動で決定します。
+                </p>
+
+                <div class="field">
+                  <span class="sub-label">市販毛糸の太さ区分目安（ワンクリック入力）</span>
+                  <div class="chip-group weight-chip-row" aria-label="市販毛糸の太さ区分目安">
+                    <button type="button" class="chip-btn" data-weight-preset="fingering" title="中細（棒針3〜4号・26目×35段目安）">中細</button>
+                    <button type="button" class="chip-btn" data-weight-preset="sport_dk" title="合太（棒針5〜6号・22.5目×30.5段目安）">合太</button>
+                    <button type="button" class="chip-btn" data-weight-preset="worsted" title="並太（棒針6〜8号・19目×26段目安）">並太</button>
+                    <button type="button" class="chip-btn" data-weight-preset="aran" title="アラン（棒針8〜10号・16.5目×22段目安）">アラン</button>
+                    <button type="button" class="chip-btn" data-weight-preset="bulky" title="極太（棒針11〜13号・13.5目×18段目安）">極太</button>
+                  </div>
+                </div>
+
+                <div class="field-row two-col">
+                  <label class="field">
+                    <span class="sub-label">目数 / 10cm</span>
+                    <input type="number" id="simpleGaugeStitches" class="text-input mono" min="4" max="80" step="0.5" value="19" />
+                  </label>
+                  <label class="field">
+                    <span class="sub-label">段数 / 10cm</span>
+                    <input type="number" id="simpleGaugeRows" class="text-input mono" min="4" max="120" step="0.5" value="26" />
+                  </label>
+                </div>
+
+                <div class="field">
+                  <span class="sub-label">糸の風合い（ふくらみ・柔らかさ）</span>
+                  <div class="segmented" id="simpleStyleSeg">
+                    <button type="button" class="seg-btn" data-simple-style="crisp">すっきり強撚</button>
+                    <button type="button" class="seg-btn is-active" data-simple-style="standard">標準</button>
+                    <button type="button" class="seg-btn" data-simple-style="bulky">ふっくらバルキー</button>
+                  </div>
+                </div>
+
+                <div id="simpleSummaryBox" class="simple-summary-box mono">
+                  <div id="simpleSummaryDiameter">有効太さ: 2.74 mm（並太・棒針6〜8号目安）</div>
+                  <div id="simpleSummaryMechanics">潰れやすさ: 0.38 ／ 弾性・戻り: 0.72</div>
+                  <div id="simpleSummaryFill">1目幅あたり充填率: 52%</div>
+                </div>
+              </div>
+
+              <!-- Mode C: Manual Custom -->
+              <div id="specPanelManual" class="spec-mode-panel" hidden>
+                <p class="mode-caption">
+                  有効太さ・ゲージ指定方式・繊維の連続物性をすべて直接指定する詳細モードです。
+                </p>
+
+                <div class="field">
+                  <div class="slider-head">
+                    <span class="sub-label">編み上がり有効太さ（ふくらみ込み）</span>
+                    <span id="weightHint" class="hint-tag">並太（棒針6〜8号目安）</span>
+                  </div>
+                  <div class="diameter-dual-row">
+                    <input type="range" id="diameterSlider" min="0.8" max="6.0" step="0.01" value="2.60" />
+                    <input type="number" id="manualDiameterInput" class="text-input mono num-sm" min="0.5" max="12.0" step="0.01" value="2.60" />
+                    <span class="sub-label">mm</span>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <span class="sub-label">標準ゲージ指定方式（メリヤス編み）</span>
+                  <div class="segmented" id="manualGaugeModeSeg">
+                    <button type="button" class="seg-btn is-active" data-gmode="absolute">10cm 目×段</button>
+                    <button type="button" class="seg-btn" data-gmode="auto">太さに自動比例</button>
+                    <button type="button" class="seg-btn" data-gmode="relative">無次元比率 (λ・α)</button>
+                  </div>
+
+                  <div id="manualGaugeAbsoluteBox" class="sub-box" style="margin-top: 4px;">
+                    <div class="field-row two-col">
+                      <label class="field">
+                        <span class="sub-label">目数 / 10cm</span>
+                        <input type="number" id="gaugeStitches" class="text-input mono" min="4" max="80" step="0.5" value="18" />
+                      </label>
+                      <label class="field">
+                        <span class="sub-label">段数 / 10cm</span>
+                        <input type="number" id="gaugeRows" class="text-input mono" min="4" max="120" step="0.5" value="24" />
+                      </label>
+                    </div>
+                    <div class="gauge-fit-row">
+                      <button type="button" id="btnFitDiameterToGauge" class="btn btn-xs btn-ghost" title="現在の10cm目数から標準的な有効太さ（充填率52%）を1回セットします">
+                        🎯 ゲージ標準の太さをセット
+                      </button>
+                    </div>
+                  </div>
+
+                  <div id="manualGaugeRelativeBox" class="sub-box" style="margin-top: 4px;" hidden>
+                    <div class="field-row two-col">
+                      <label class="field">
+                        <span class="sub-label">ループ長比 λ (&gt;3.6)</span>
+                        <input type="number" id="gaugeLoopRatio" class="text-input mono" min="4.0" max="30.0" step="0.1" value="8.7" />
+                      </label>
+                      <label class="field">
+                        <span class="sub-label">縦横比 α (高さ/幅)</span>
+                        <input type="number" id="gaugeAspect" class="text-input mono" min="0.35" max="1.6" step="0.02" value="0.75" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="sub-box">
+                  <div class="sub-box-head">
+                    <span class="sub-label">繊維の連続物性（物理緩和・断面の柔らかさ）</span>
+                    <button type="button" id="btnResetPhysMechanics" class="btn btn-xs btn-ghost">標準値に戻す</button>
+                  </div>
+                  <div class="slider-sub-row">
+                    <span class="sub-label">潰れやすさ</span>
+                    <input type="range" id="physCompressibility" min="0.05" max="0.98" step="0.02" value="0.35" />
+                    <span id="physCompressibilityVal" class="mono val-sm">0.35</span>
+                  </div>
+                  <div class="slider-sub-row" style="margin-top: 6px;">
+                    <span class="sub-label">弾性・戻り</span>
+                    <input type="range" id="physElasticity" min="0.05" max="0.98" step="0.02" value="0.72" />
+                    <span id="physElasticityVal" class="mono val-sm">0.72</span>
+                  </div>
+                  <div id="physModeHint" class="sub-label" style="margin-top: 5px;">標準デフォルト値を使用中</div>
+                </div>
+              </div>
+
+              <!-- Shared Gauge Readout & Tightness Hint -->
+              <div class="gauge-readout" id="gaugeReadout">
+                目安: 18.0目 × 24.0段 / 10cm（1目 5.56mm × 4.17mm）
+              </div>
+              <div class="tightness-hint" id="gaugeTightnessHint" hidden></div>
+            </section>
+
+            <!-- ============================================================ -->
+            <!-- Card 4: Surface Texture, Twist & Slub                        -->
+            <!-- ============================================================ -->
+            <section class="editor-card" id="cardSurface">
+              <div class="editor-card-head">
+                <span class="editor-card-title">✨ 表面の質感・撚り・スラブ</span>
+                <span id="surfaceVisualBadge" class="pill pill-visual">見た目専用・物理キャッシュ再利用</span>
+              </div>
+
+              <!-- Fuzz -->
+              <div class="field">
+                <div class="slider-head">
+                  <span class="field-label">毛羽立ち（起毛・ふわふわ感）</span>
+                  <div class="chip-group">
+                    <button type="button" class="chip-btn" data-fuzz-preset="clean">すっきり</button>
+                    <button type="button" class="chip-btn" data-fuzz-preset="wool">ウール標準</button>
+                    <button type="button" class="chip-btn" data-fuzz-preset="mohair">ふわふわ起毛</button>
+                  </div>
+                </div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">毛羽の量</span>
+                  <input type="range" id="fuzzDensity" min="0.0" max="1.0" step="0.02" value="0.10" />
+                  <span id="fuzzDensityVal" class="mono val-sm">0.10</span>
+                </div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">毛足の長さ</span>
+                  <input type="range" id="fuzzLength" min="0.0" max="6.0" step="0.1" value="0.9" />
+                  <span id="fuzzLengthVal" class="mono val-sm">0.9 mm</span>
+                </div>
+              </div>
+
+              <!-- Luster -->
+              <div class="field">
+                <span class="field-label">光沢・質感</span>
+                <div class="slider-sub-row">
+                  <span class="sub-label">マットさ</span>
+                  <input type="range" id="lusterRoughness" min="0.15" max="1.0" step="0.02" value="0.78" />
+                  <span id="lusterRoughnessVal" class="mono val-sm">0.78</span>
+                </div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">繊維の艶</span>
+                  <input type="range" id="lusterSheen" min="0.0" max="1.0" step="0.02" value="0.55" />
+                  <span id="lusterSheenVal" class="mono val-sm">0.55</span>
+                </div>
+              </div>
+
+              <!-- Twist -->
+              <div class="field">
+                <span class="field-label">撚り（Twist）</span>
+                <div class="field-row two-col">
+                  <label class="field">
+                    <span class="sub-label">プライ本数 (plies)</span>
+                    <input type="number" id="twistPlies" class="text-input mono" min="1" max="12" step="1" value="4" />
+                  </label>
+                  <label class="field">
+                    <span class="sub-label">撚り方向</span>
+                    <select id="twistDirection" class="select-input">
+                      <option value="S">S撚り（標準）</option>
+                      <option value="Z">Z撚り</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">撚りピッチ</span>
+                  <input type="range" id="twistPitch" min="2.0" max="25.0" step="0.5" value="7.5" />
+                  <span id="twistPitchVal" class="mono val-sm">7.5 mm</span>
+                </div>
+                <div class="slider-sub-row">
+                  <span class="sub-label">撚りの凹凸</span>
+                  <input type="range" id="twistDef" min="0.0" max="1.0" step="0.05" value="0.70" />
+                  <span id="twistDefVal" class="mono val-sm">0.70</span>
+                </div>
+              </div>
+
+              <!-- Slub with Master Toggle -->
+              <div class="field">
+                <label class="checkbox-row slub-master-toggle">
+                  <input type="checkbox" id="slubEnabled" />
+                  <span>スラブ（太細ムラ）をつける</span>
+                </label>
+                <div id="slubControlsGroup" class="sub-box slub-controls is-disabled">
+                  <div class="slider-sub-row">
+                    <span class="sub-label">太細の強さ</span>
+                    <input type="range" id="slubAmp" min="0.02" max="0.65" step="0.02" value="0.25" disabled />
+                    <span id="slubAmpVal" class="mono val-sm">0.00</span>
+                  </div>
+                  <div class="slider-sub-row">
+                    <span class="sub-label">うねり周期</span>
+                    <input type="range" id="slubPitch" min="5.0" max="120.0" step="1.0" value="30.0" disabled />
+                    <span id="slubPitchVal" class="mono val-sm">30 mm</span>
+                  </div>
+                  <div class="slider-sub-row">
+                    <span class="sub-label">ランダム性</span>
+                    <input type="range" id="slubIrreg" min="0.0" max="1.0" step="0.05" value="0.30" disabled />
+                    <span id="slubIrregVal" class="mono val-sm">0.30</span>
+                  </div>
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="slubAffectPhysics" disabled />
+                    <span>太細を物理緩和の当たり判定にも反映する（再計算対象）</span>
+                  </label>
+                </div>
+              </div>
+            </section>
+          </form>
+        </aside>
+
+        <!-- RIGHT PANE: Real-time Strand Preview + 3D Swatch Viewer + Live Log -->
+        <div class="preview-pane">
+          <!-- 1. Real-time single strand preview -->
+          <section class="card strand-card">
+            <div class="card-head">
+              <div>
+                <h2>1本糸リアルタイムプレビュー</h2>
+                <p class="card-sub">色・撚り・太さ・スラブ・起毛を即時確認（下端の目盛り: 5mm / 10mm）</p>
+              </div>
+              <div class="strand-badges">
+                <span id="strandCycleHint" class="pill pill-accent" hidden>1サイクル凝縮表示</span>
+                <span id="cacheStatusBadge" class="pill pill-muted">確認中...</span>
+                <span id="strandLatencyBadge" class="pill pill-mono" hidden></span>
+              </div>
+            </div>
+            <div class="strand-stage">
+              <div id="strandPlaceholder" class="strand-placeholder">1本糸プレビューを読み込み中...</div>
+              <img id="strandPreviewImg" alt="1本糸リアルタイムプレビュー" hidden />
+            </div>
+          </section>
+
+          <!-- 2. 3D Swatch Preview -->
+          <section class="card swatch-card">
+            <div class="card-head swatch-head">
+              <div>
+                <h2>3D編み地プレビュー</h2>
+                <p class="card-sub">同じ太さ・ゲージなら物理計算をスキップして色や質感だけ高速に着せ替えできます</p>
+              </div>
+              <div class="swatch-controls">
+                <select id="patchSelect" class="select-input" title="確認用ベンチマーク編み地"></select>
+                <select id="qualitySelect" class="select-input" title="レンダリング画質">
+                  <option value="fast">高速プレビュー（軽め）</option>
+                  <option value="standard" selected>標準プレビュー（おすすめ）</option>
+                  <option value="high">高画質レンダリング</option>
+                </select>
+                <button type="button" id="btnRenderSwatch" class="btn btn-accent">
+                  🧶 編み地でプレビュー生成
+                </button>
+              </div>
+            </div>
+
+            <!-- Progress bar -->
+            <div id="swatchProgressWrap" class="progress-wrap" hidden>
+              <div class="progress-top">
+                <span id="swatchProgressLabel">処理中...</span>
+                <span id="swatchProgressPct" class="mono">0%</span>
+              </div>
+              <div class="progress-track">
+                <div id="swatchProgressBar" class="progress-bar" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <!-- View switcher -->
+            <div class="viewer-tabs" id="yarnViewerTabs" role="tablist">
+              <button type="button" class="vtab is-active" data-view="split">正面＋斜め（並列）</button>
+              <button type="button" class="vtab" data-view="front">正面画像</button>
+              <button type="button" class="vtab" data-view="angled">斜め画像</button>
+              <button type="button" class="vtab" data-view="glb">3D回転ビュー</button>
+              <span class="viewer-hint-inline">※ 画像クリックで拡大表示</span>
+            </div>
+
+            <div id="gradientPreviewBanner" class="gradient-preview-banner mono" hidden></div>
+
+            <div class="swatch-stage swatch-stage-yarn" id="swatchStage">
+              <div id="swatchPlaceholder" class="swatch-empty">
+                <div class="empty-icon">🧶</div>
+                <div class="empty-title">「編み地でプレビュー生成」を押して3D仕上がりを確認</div>
+                <div class="empty-desc">
+                  初回のみ物理シミュレーションを実行し、以降は同じ太さ・ゲージの糸であれば色・起毛・光沢の変更を数秒で再描画できます。
+                </div>
+              </div>
+
+              <div id="swatchMediaGrid" class="swatch-media-grid is-split" hidden>
+                <figure id="swatchFrontFigure" class="swatch-figure" hidden>
+                  <figcaption class="swatch-figcap">正面（編み図比較）</figcaption>
+                  <img id="swatchFrontImg" class="swatch-img is-zoomable" alt="正面レンダリング" title="クリックして全画面拡大" hidden />
+                </figure>
+                <figure id="swatchAngledFigure" class="swatch-figure" hidden>
+                  <figcaption class="swatch-figcap">斜め（立体凹凸）</figcaption>
+                  <img id="swatchAngledImg" class="swatch-img is-zoomable" alt="斜めレンダリング" title="クリックして全画面拡大" hidden />
+                </figure>
+              </div>
+              <model-viewer
+                id="swatchModelViewer"
+                class="swatch-glb"
+                camera-controls
+                auto-rotate
+                auto-rotate-delay="1200"
+                rotation-per-second="18deg"
+                shadow-intensity="0.8"
+                exposure="1.05"
+                interaction-prompt="auto"
+                hidden
+              ></model-viewer>
+            </div>
+
+            <div id="swatchTelemetry" class="telemetry-strip mono" hidden></div>
+          </section>
+
+          <!-- 3. Live SSE Execution Log -->
+          <section class="card log-card">
+            <div class="card-head">
+              <div class="log-head-left">
+                <h2>実行ログ・進捗コンソール</h2>
+                <span id="logStatusPill" class="pill pill-muted">待機中</span>
+              </div>
+              <button type="button" id="btnClearLogs" class="btn btn-xs btn-ghost">ログをクリア</button>
+            </div>
+            <div id="logConsole" class="log-console mono" aria-live="polite">
+              <div class="log-line log-muted">[READY] 糸パラメータを調整すると1本糸プレビューが即時更新されます。</div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- Tab 2: Japanese JIS Knitting Chart SVG Editor (Phase 3-1)        -->
+    <!-- ================================================================ -->
+    <section id="panelChart" class="tab-panel">
+      <div id="chartStudioGrid" class="chart-studio-grid">
+        <!-- TOP TIER (Full Width): Wide Knitting Chart Workspace -->
+        <div class="chart-editor-pane card">
+          <!-- Patch Library Bar -->
+          <div class="chart-lib-bar">
+            <div class="chart-lib-row">
+              <select id="chartPatchSelect" class="select-input chart-select" title="既存編み図の読込">
+                <option value="">-- 新規編み図（既存パターンを選択して読込） --</option>
+              </select>
+              <input type="text" id="chartPatchName" class="text-input chart-name-input" placeholder="編み図の名前（例：ダイヤ模様アラン）" />
+              <button type="button" id="btnChartNew" class="btn btn-ghost" title="10目×10段（すべて表目）の新規編み図にリセット">＋ 新規編み図</button>
+              <button type="button" id="btnChartSave" class="btn btn-primary">マイ編み図として保存</button>
+              <button type="button" id="btnChartDuplicate" class="btn btn-ghost">コピー作成</button>
+              <button type="button" id="btnChartDelete" class="btn btn-danger" title="保存済みのマイ編み図ファイルを削除" disabled>編み図を削除</button>
+              <button type="button" id="btnChartCsvModal" class="btn btn-ghost">CSV編集・DL</button>
+              <button type="button" id="btnChartLayoutToggle" class="btn btn-ghost" title="上下フル幅レイアウトと左右分割レイアウトを切り替えます">⇄ 左右分割</button>
+            </div>
+            <div class="library-meta">
+              <span id="chartSourceBadge" class="pill pill-accent">✦ 未保存の新規編み図</span>
+              <span id="chartToast" class="toast-msg" aria-live="polite"></span>
+            </div>
+          </div>
+
+          <div id="chartValidationAlert" class="alert-error" hidden></div>
+
+          <!-- Top Control Bar: Grid Dimensions, Fill, Zoom & Undo/Redo -->
+          <div class="chart-toolbar">
+            <div class="tool-cluster">
+              <div class="stepper-group" title="目数（列数・最大120目）を増減">
+                <span class="sub-label">目数</span>
+                <button type="button" id="btnColsDec" class="btn btn-xs btn-ghost stepper-btn" title="右端から1目減らす">−</button>
+                <input type="number" id="chartColsInput" class="text-input mono num-sm" min="1" max="120" value="10" />
+                <button type="button" id="btnColsInc" class="btn btn-xs btn-ghost stepper-btn" title="右端に1目増やす">＋</button>
+              </div>
+              <span class="sub-label">×</span>
+              <div class="stepper-group" title="段数（行数・最大100段）を増減">
+                <span class="sub-label">段数</span>
+                <button type="button" id="btnRowsDec" class="btn btn-xs btn-ghost stepper-btn" title="上端から1段減らす">−</button>
+                <input type="number" id="chartRowsInput" class="text-input mono num-sm" min="1" max="100" value="10" />
+                <button type="button" id="btnRowsInc" class="btn btn-xs btn-ghost stepper-btn" title="上端に1段増やす">＋</button>
+              </div>
+              <button type="button" id="btnChartResize" class="btn btn-xs btn-ghost">サイズ適用</button>
+              <span class="tool-sep"></span>
+              <button type="button" id="btnChartFillK" class="btn btn-xs btn-ghost" title="全面を表目に初期化 [k]">すべて表目</button>
+              <button type="button" id="btnChartFillP" class="btn btn-xs btn-ghost" title="全面を裏目に初期化 [p]">すべて裏目</button>
+              <span class="tool-sep"></span>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="chartBlankK" />
+                <span>表目を空白表示</span>
+              </label>
+            </div>
+
+            <!-- Zoom Controls for 64x64 ~ 120x100 overview -->
+            <div class="tool-cluster zoom-cluster">
+              <span class="sub-label">表示サイズ</span>
+              <button type="button" id="btnZoomOut" class="btn btn-xs btn-ghost stepper-btn" title="縮小表示">−</button>
+              <input type="range" id="chartZoomSlider" class="zoom-slider" min="8" max="36" step="1" value="30" title="1目の表示幅 (8px〜36px)" />
+              <button type="button" id="btnZoomIn" class="btn btn-xs btn-ghost stepper-btn" title="拡大表示">＋</button>
+              <span id="chartZoomVal" class="mono val-zoom">30px</span>
+              <button type="button" id="btnZoomFit" class="btn btn-xs btn-accent-soft" title="現在の編み図全体がスクロールなしで一画面に収まる倍率へ自動調整">全体フィット</button>
+              <button type="button" id="btnZoomReset" class="btn btn-xs btn-ghost" title="標準表示サイズ（30px）に戻す">標準サイズ</button>
+              <span class="tool-sep"></span>
+              <button type="button" id="btnChartUndo" class="btn btn-xs btn-ghost" title="元に戻す (Ctrl+Z)" disabled>↶ 戻す</button>
+              <button type="button" id="btnChartRedo" class="btn btn-xs btn-ghost" title="やり直す (Ctrl+Y)" disabled>↷ やり直す</button>
+            </div>
+          </div>
+
+          <!-- Shaping, Edge Finishing & Circular / Hat Molding Strip (Phase 3-3) -->
+          <div class="chart-shaping-bar">
+            <div class="ops-group shaping-edges-group">
+              <span class="sub-label">編み方</span>
+              <div class="mode-seg" role="group" aria-label="編み方モード">
+                <button type="button" id="btnModeFlat" class="mode-seg-btn is-active" title="平編み（奇数段は表・偶数段は裏から往復編み）">平編み</button>
+                <button type="button" id="btnModeCircular" class="mode-seg-btn" title="輪編み（全段を表から右→左へ周回する円筒・帽子）">🔄 輪編み</button>
+              </div>
+              <span class="tool-sep"></span>
+              <span class="sub-label">下端（編み始め）</span>
+              <div class="mode-seg" role="group" aria-label="下端（編み始め）処理">
+                <button type="button" id="btnBottomOpen" class="mode-seg-btn is-active" title="切りっぱなし（スウォッチ確認用の開放下端）">切りっぱなし</button>
+                <button type="button" id="btnBottomCastOn" class="mode-seg-btn" title="一般的な指でかける作り目の鎖エッジを1段目下に生成します">作り目</button>
+              </div>
+              <span class="tool-sep"></span>
+              <span class="sub-label">上端（編み終わり）</span>
+              <div class="mode-seg" role="group" aria-label="上端（編み終わり）処理">
+                <button type="button" id="btnTopOpen" class="mode-seg-btn is-active" title="切りっぱなし（スウォッチ確認用の開放上端）">切りっぱなし</button>
+                <button type="button" id="btnTopBindOff" class="mode-seg-btn" title="標準のかぶせ伏せ止め（横鎖エッジ）を最終段上に生成します">伏せ目</button>
+                <button type="button" id="btnTopCrownGather" class="mode-seg-btn mode-seg-crown" title="最終段の目に絞り糸を通して帽子トップのように丸く閉じます（自動で輪編み＋作り目へ連動）">🧢 帽子絞り</button>
+              </div>
+            </div>
+            <div class="ops-group">
+              <label class="checkbox-inline" title="減らし目・増し目を配置した際、段間の生きた目数が一致するよう近傍列の「目なし (.)」を自動調整します">
+                <input type="checkbox" id="chartAutoNoStitch" checked />
+                <span>増減目で「目なし」を自動調整</span>
+              </label>
+              <button type="button" id="btnAutoAlignNoStitch" class="btn btn-xs btn-ghost" title="段間の目数不整合を「目なし (.)」の増減で一括修復します">✨ 目なしを自動整列</button>
+              <span id="chartLiveCountBadge" class="pill pill-muted">生きた目数: 10目</span>
+            </div>
+          </div>
+
+          <!-- Compact Row & Column Operations Strip -->
+          <div class="chart-ops-strip">
+            <div class="ops-group">
+              <span id="chartRowSelBadge" class="pill pill-user">選択段: 1段目</span>
+              <span id="chartClipBadge" class="pill pill-muted">コピー未設定</span>
+              <button type="button" id="btnRowCopy" class="btn btn-xs btn-ghost" title="選択段をコピー (Ctrl+C)">📋 選択段コピー</button>
+              <button type="button" id="btnRowPaste" class="btn btn-xs btn-ghost" title="選択段から上へ上書き貼付 (Ctrl+V)" disabled>📥 上へ貼付</button>
+              <button type="button" id="btnRowRepeat" class="btn btn-xs btn-accent-soft" title="選択段をそのまま直上に複製挿入">➕ 上に複製</button>
+              <button type="button" id="btnRowInsertAbove" class="btn btn-xs btn-ghost">↑ 上に1段挿入</button>
+              <button type="button" id="btnRowInsertBelow" class="btn btn-xs btn-ghost">↓ 下に1段挿入</button>
+              <button type="button" id="btnRowDelete" class="btn btn-xs btn-danger">🗑 1段削除</button>
+            </div>
+            <div class="ops-group">
+              <span id="chartColSelBadge" class="pill pill-col">選択列: 右から1目目</span>
+              <span id="chartColClipBadge" class="pill pill-muted">列コピー未設定</span>
+              <button type="button" id="btnColCopy" class="btn btn-xs btn-ghost" title="選択列をコピー（列選択時は Ctrl+C）">📋 選択列コピー</button>
+              <button type="button" id="btnColPasteLeft" class="btn btn-xs btn-ghost" title="選択列の右端から左方向へ上書き貼付（左端超過分は最大120目まで自動拡張）" disabled>📥 ← 左へ貼付</button>
+              <button type="button" id="btnColRepeatLeft" class="btn btn-xs btn-col-soft" title="選択列をそのまま左隣へ複製挿入（連続クリックで左へリピート）">➕ 左に複製（リピート）</button>
+              <button type="button" id="btnColInsertLeft" class="btn btn-xs btn-ghost" title="選択範囲の左に1目（1列）を挿入">← 左に1目挿入</button>
+              <button type="button" id="btnColInsertRight" class="btn btn-xs btn-ghost" title="選択範囲の右に1目（1列）を挿入">→ 右に1目挿入</button>
+              <button type="button" id="btnColDelete" class="btn btn-xs btn-danger" title="選択中の列を削除（交差途中は安全に表目へ分解）">🗑 1目削除</button>
+            </div>
+          </div>
+
+          <!-- Main Editor Body: Slim Left JIS Symbol Side Palette + Wide SVG Chart Canvas -->
+          <div id="chartWorkspaceBody" class="chart-workspace-body">
+            <!-- Slim Collapsible Left Side Palette -->
+            <aside id="chartSidePalette" class="palette-card chart-side-palette" aria-label="日本式編み目記号パレット">
+              <div class="side-palette-head">
+                <span class="section-header side-palette-title">記号パレット（JIS）</span>
+                <button type="button" id="btnToggleSidePalette" class="btn btn-xs btn-ghost" title="記号パレットを折りたたむ／展開する">◀ 隠す</button>
+              </div>
+              <div id="chartActiveToolInfo" class="active-tool-banner">選択中: 表目</div>
+
+              <!-- Modular Category Container populated from SYMBOL_CATEGORIES registry -->
+              <div id="chartPaletteCategories" class="side-palette-scroll">
+                <div id="chartBasicPalette" class="side-palette-group"></div>
+                <div id="chartCablePalette" class="side-palette-group"></div>
+              </div>
+
+              <!-- Custom Cable Builder (Japanese-first labels) -->
+              <details class="custom-cable-details" id="customCableDetails">
+                <summary class="custom-cable-summary">カスタム交差を作成</summary>
+                <div class="custom-cable-body">
+                  <label class="field">
+                    <span class="sub-label">交差の向き</span>
+                    <select id="customCableDir" class="select-input compact-select">
+                      <option value="CL">左上交差（右の束が手前）</option>
+                      <option value="CR">右上交差（左の束が手前）</option>
+                    </select>
+                  </label>
+                  <div class="custom-cable-inputs">
+                    <label class="field">
+                      <span class="sub-label">左側の目</span>
+                      <input type="text" id="customCableLeft" class="text-input mono compact-input-sm" value="kk" placeholder="kk" />
+                    </label>
+                    <label class="field">
+                      <span class="sub-label">中央（任意）</span>
+                      <input type="text" id="customCableCenter" class="text-input mono compact-input-sm" value="p" placeholder="空欄可" />
+                    </label>
+                    <label class="field">
+                      <span class="sub-label">右側の目</span>
+                      <input type="text" id="customCableRight" class="text-input mono compact-input-sm" value="kk" placeholder="kk" />
+                    </label>
+                  </div>
+                  <div class="custom-cable-preview-row">
+                    <span id="customCablePreviewIcon" class="pal-icon pal-cable-icon"></span>
+                    <span id="customCableWidthHint" class="mono sub-label">幅 5目</span>
+                    <button type="button" id="btnSelectCustomCable" class="btn btn-xs btn-accent-soft">選択</button>
+                  </div>
+                </div>
+              </details>
+            </aside>
+
+            <!-- Wide Interactive Single-SVG Chart Canvas -->
+            <div class="chart-canvas-area">
+              <div id="chartCanvasWrap" class="chart-canvas-wrap">
+                <div id="chartGridContainer" class="chart-grid-container"></div>
+              </div>
+              <div class="chart-canvas-footer">
+                <span class="chart-canvas-hint">
+                  最下行＝<strong>1段目</strong>（表面RS）、目数は<strong>右端が1目目</strong>。段番号・上下目数ルーラーのクリック（Shift／ドラッグ）で複数段・複数列を範囲選択できます。
+                </span>
+                <span id="chartModeBadge" class="pill pill-accent" hidden>🔄 輪編みモード（全段 表から右→左へ周回）</span>
+                <span id="chartHoverStatus" class="mono chart-hover-status">10目 × 10段</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- BOTTOM TIER (Full Width): Large 3D Simulation Result Viewer -->
+        <div class="chart-preview-pane">
+          <section class="card swatch-card chart-swatch-card">
+            <div class="card-head swatch-head">
+              <div>
+                <h2>3Dシミュレート結果ビューア</h2>
+                <p class="card-sub">編集中の編み図を任意の「マイ糸」で立体確認（正面・斜め並列表示・クリック拡大・3D回転）</p>
+              </div>
+              <div class="swatch-controls">
+                <select id="chartYarnSelect" class="select-input" title="使用する毛糸"></select>
+                <select id="chartQualitySelect" class="select-input" title="レンダリング画質">
+                  <option value="fast">高速プレビュー（軽め）</option>
+                  <option value="standard" selected>標準プレビュー（おすすめ）</option>
+                  <option value="high">高画質レンダリング</option>
+                </select>
+                <button type="button" id="btnChartRenderSwatch" class="btn btn-accent">
+                  🧶 この編み図を3Dプレビュー
+                </button>
+              </div>
+            </div>
+
+            <div id="chartLargeSizeHint" class="large-size-hint" hidden></div>
+
+            <!-- Compact Progress Bar + Collapsible Log Drawer -->
+            <div class="compact-status-bar">
+              <div id="chartProgressWrap" class="compact-progress" hidden>
+                <div class="progress-track compact-track">
+                  <div id="chartProgressBar" class="progress-bar" style="width: 0%"></div>
+                </div>
+                <span id="chartProgressPct" class="mono val-xs">0%</span>
+              </div>
+              <span id="chartLogStatusPill" class="pill pill-muted">待機中</span>
+              <span id="chartProgressLabel" class="status-one-liner">編み図を編集して「この編み図を3Dプレビュー」を押してください。</span>
+              <details id="chartLogDetails" class="log-drawer-inline">
+                <summary class="btn btn-xs btn-ghost">詳細ログ</summary>
+                <div class="log-drawer-panel">
+                  <div class="log-drawer-head">
+                    <span class="sub-label">3D生成ログ（SSEリアルタイム出力）</span>
+                    <button type="button" id="btnChartClearLogs" class="btn btn-xs btn-ghost">ログをクリア</button>
+                  </div>
+                  <div id="chartLogConsole" class="log-console mono" aria-live="polite">
+                    <div class="log-line log-muted">[READY] 編み図を作成して「この編み図を3Dプレビュー」を押してください。</div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <div class="viewer-tabs" id="chartViewerTabs" role="tablist">
+              <button type="button" class="vtab is-active" data-view="split">正面＋斜め（並列）</button>
+              <button type="button" class="vtab" data-view="front">正面（大画面）</button>
+              <button type="button" class="vtab" data-view="angled">斜め（大画面）</button>
+              <button type="button" class="vtab" data-view="glb">3D回転ビュー (.glb)</button>
+              <span class="viewer-hint-inline">※ 画像クリックで全画面拡大</span>
+            </div>
+
+            <div class="swatch-stage chart-swatch-stage" id="chartSwatchStage">
+              <div id="chartSwatchPlaceholder" class="swatch-empty">
+                <div class="empty-icon">📐</div>
+                <div class="empty-title">上の編み図を編集して「3Dプレビュー」を実行</div>
+                <div class="empty-desc">
+                  交差の向き（左上交差・右上交差）やダイヤ柄・玉編みの配置が実際の3D毛糸でどう立体化されるかを大画面で確認できます。
+                </div>
+              </div>
+
+              <div id="chartMediaGrid" class="swatch-media-grid is-split" hidden>
+                <figure id="chartFrontFigure" class="swatch-figure" hidden>
+                  <figcaption class="swatch-figcap">正面（編み図1対1比較）</figcaption>
+                  <img id="chartFrontImg" class="swatch-img is-zoomable" alt="編み図 正面レンダリング" title="クリックして全画面拡大" hidden />
+                </figure>
+                <figure id="chartAngledFigure" class="swatch-figure" hidden>
+                  <figcaption class="swatch-figcap">斜め見下ろし（立体凹凸）</figcaption>
+                  <img id="chartAngledImg" class="swatch-img is-zoomable" alt="編み図 斜めレンダリング" title="クリックして全画面拡大" hidden />
+                </figure>
+              </div>
+              <model-viewer
+                id="chartModelViewer"
+                class="swatch-glb chart-swatch-glb"
+                camera-controls
+                auto-rotate
+                auto-rotate-delay="1200"
+                rotation-per-second="18deg"
+                shadow-intensity="0.8"
+                exposure="1.05"
+                interaction-prompt="auto"
+                hidden
+              ></model-viewer>
+            </div>
+
+            <div id="chartTelemetry" class="telemetry-strip mono" hidden></div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- YAML Export / Inspect Modal -->
+  <dialog id="yamlModal" class="modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>糸設定 YAML プレビュー</h3>
+        <button type="button" id="btnCloseYaml" class="btn btn-xs btn-ghost">✕ 閉じる</button>
+      </div>
+      <pre id="yamlCode" class="yaml-code mono"></pre>
+      <div class="modal-actions">
+        <button type="button" id="btnCopyYaml" class="btn btn-ghost">クリップボードにコピー</button>
+        <button type="button" id="btnDownloadYaml" class="btn btn-primary">.yaml ファイルをダウンロード</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- CSV Edit / Import / Download Modal -->
+  <dialog id="csvModal" class="modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>編み図 CSV プレビュー / インポート（最下行＝1段目・RS視点）</h3>
+        <button type="button" id="btnCloseCsv" class="btn btn-xs btn-ghost">✕ 閉じる</button>
+      </div>
+      <div id="csvModalError" class="alert-error" hidden></div>
+      <textarea id="csvTextarea" class="textarea-input mono csv-textarea" rows="16" spellcheck="false"></textarea>
+      <div class="modal-actions">
+        <button type="button" id="btnCopyCsv" class="btn btn-ghost">コピー</button>
+        <button type="button" id="btnDownloadCsv" class="btn btn-ghost">.csv ダウンロード</button>
+        <button type="button" id="btnApplyCsv" class="btn btn-primary">CSVからグリッドへ反映</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Fullscreen Image Lightbox Modal -->
+  <dialog id="imageLightboxModal" class="modal lightbox-modal">
+    <div class="lightbox-card">
+      <div class="lightbox-head">
+        <span id="lightboxCaption" class="lightbox-caption">レンダリング拡大表示</span>
+        <button type="button" id="btnCloseLightbox" class="btn btn-xs btn-ghost">✕ 閉じる (Esc)</button>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightboxImg" class="lightbox-img" alt="拡大画像" />
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

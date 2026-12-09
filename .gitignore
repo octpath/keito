@@ -1,0 +1,30 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# KEITO outputs & Blender artifacts
+outputs/
+*.glb
+*.gltf
+*.blend
+*.blend1
+*.webp
+_nmap_*.png
+
+# User local library (keep directory placeholders only)
+library/yarns/*
+!library/yarns/.gitkeep
+library/patches/*
+!library/patches/.gitkeep
+
+# Local env & OS artifacts
+.env
+.env.*
+.DS_Store

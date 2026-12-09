@@ -1,0 +1,20 @@
+# Aran diamond motif (15 stitches x 12 rows, left-right mirror symmetric)
+# Convention (SPEC.md 3.2, Japanese RS-view knitting chart):
+#   - Bottom line = Row 1; all symbols describe resulting Right Side (RS) stitch appearance.
+#   - CL(left/right) and CR(left/right) list bundles in resulting left-to-right RS order:
+#       CL(kk/p) -> kk moves left in FRONT (+Z), p moves right in BACK (-Z) -> yields k, k, p
+#       CR(p/kk) -> kk moves right in FRONT (+Z), p moves left in BACK (-Z) -> yields p, k, k
+#   - Traveling cables occur every 2 rows on odd (RS) rows (Rows 3, 5, 9, 11) with plain WS
+#     rest rows in between, and a central bobble slot (mb) at Row 7, Col 8.
+p, p, p, p, p, k,        k, p, k,        k, p, p, p, p, p
+p, p, p, p, CR(p/kk), _, _, p, CL(kk/p), _, _, p, p, p, p
+p, p, p, p, k, k,        p, p, p,        k, k, p, p, p, p
+p, p, p, CR(p/kk), _, _, p, p, p, CL(kk/p), _, _, p, p, p
+p, p, p, k, k, p,        p, p, p,        p, k, k, p, p, p
+p, p, p, k, k, p,        p, mb, p,       p, k, k, p, p, p
+p, p, p, k, k, p,        p, p, p,        p, k, k, p, p, p
+p, p, p, CL(kk/p), _, _, p, p, p, CR(p/kk), _, _, p, p, p
+p, p, p, p, k, k,        p, p, p,        k, k, p, p, p, p
+p, p, p, p, CL(kk/p), _, _, p, CR(p/kk), _, _, p, p, p, p
+p, p, p, p, p, k,        k, p, k,        k, p, p, p, p, p
+p, p, p, p, p, k,        k, p, k,        k, p, p, p, p, p

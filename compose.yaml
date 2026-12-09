@@ -1,0 +1,32 @@
+services:
+  keito-dev:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        USER_UID: ${UID:-1000}
+        USER_GID: ${GID:-1000}
+    container_name: keito-dev
+    volumes:
+      - .:/workspace:cached
+      - keito-uv-cache:/home/developer/.cache/uv
+    working_dir: /workspace
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+    shm_size: "8gb"
+    ports:
+      - "8000:8000"  # KEITO Studio Web UI (FastAPI / Uvicorn)
+    tty: true
+    stdin_open: true
+    command: sleep infinity
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  keito-uv-cache:

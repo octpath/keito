@@ -1,0 +1,42 @@
+schema_version: 1
+id: handspun_slub_aran
+name: Handspun Indigo Slub (Thick-and-Thin)
+description: Pronounced thick-and-thin single-to-2ply handspun slub wool with physical radius modulation.
+
+color:
+  pattern: melange
+  colors:
+    - "#294366"
+    - "#46688F"
+    - "#90A8C3"
+  weights:
+    - 0.55
+    - 0.30
+    - 0.15
+  granularity: 0.55
+
+thickness:
+  diameter_mm: 2.8
+  slub:
+    amplitude: 0.45
+    pitch_mm: 24.0
+    irregularity: 0.65
+    affect_physics: true
+
+gauge:
+  mode: absolute
+  stitches_per_10cm: 17.0
+  rows_per_10cm: 23.0
+
+surface:
+  fuzz:
+    density: 0.20
+    length_mm: 1.15
+  luster:
+    roughness: 0.80
+    sheen: 0.50
+  twist:
+    plies: 2
+    pitch_mm: 10.5
+    direction: Z
+    definition: 0.62
