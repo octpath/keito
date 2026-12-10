@@ -10,6 +10,7 @@ services:
     volumes:
       - .:/workspace:cached
       - keito-uv-cache:/home/developer/.cache/uv
+      - keito-mobile-node-modules:/workspace/mobile/node_modules
     working_dir: /workspace
     environment:
       NVIDIA_VISIBLE_DEVICES: all
@@ -17,6 +18,7 @@ services:
     shm_size: "8gb"
     ports:
       - "8000:8000"  # KEITO Studio Web UI (FastAPI / Uvicorn)
+      - "5173:5173"  # KEITO-Mobile Dev Server (Vite)
     tty: true
     stdin_open: true
     command: sleep infinity
@@ -30,3 +32,4 @@ services:
 
 volumes:
   keito-uv-cache:
+  keito-mobile-node-modules:

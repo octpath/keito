@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#141820" />
+  <title>KEITO-Mobile — ブラウザ完結 3D編み地ビューア</title>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <div>
+          <h1 class="brand-title">KEITO-Mobile</h1>
+          <p class="brand-sub">Browser-Native 3D Knit Topology Viewer</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="phaseBadge" class="pill pill-phase">Phase M1: 初期トポロジー表示</span>
+        <button type="button" id="btnToggleDrawer" class="btn btn-ghost mobile-only" aria-expanded="true">
+          設定パネル
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Area: Collapsible Control Drawer + Full-Height 3D Viewport -->
+    <div class="main-layout">
+      <aside id="controlDrawer" class="control-drawer">
+        <section class="control-card">
+          <div class="card-title-row">
+            <label class="field-label" for="yarnSelect">毛糸プリセット</label>
+            <span id="yarnColorPreview" class="yarn-swatch" aria-hidden="true"></span>
+          </div>
+          <select id="yarnSelect" class="select-input"></select>
+          <div id="yarnMeta" class="meta-line mono"></div>
+        </section>
+
+        <section class="control-card">
+          <div class="card-title-row">
+            <label class="field-label" for="patchSelect">編み図プリセット</label>
+            <span id="patchDimBadge" class="pill pill-muted mono">—</span>
+          </div>
+          <select id="patchSelect" class="select-input"></select>
+          <div id="patchMeta" class="meta-line mono"></div>
+        </section>
+
+        <section class="control-card">
+          <span class="field-label">編み方・端処理オーバーライド</span>
+          <div class="override-group">
+            <span class="sub-label">編み方</span>
+            <div class="seg-row" role="group" aria-label="編み方">
+              <button type="button" id="btnModeFlat" class="seg-btn is-active" data-mode="flat">平編み</button>
+              <button type="button" id="btnModeCircular" class="seg-btn" data-mode="circular">輪編み</button>
+            </div>
+          </div>
+
+          <div class="override-group">
+            <span class="sub-label">下端（編み始め）</span>
+            <div class="seg-row" role="group" aria-label="下端処理">
+              <button type="button" id="btnBottomOpen" class="seg-btn is-active" data-bottom="open">切りっぱなし</button>
+              <button type="button" id="btnBottomCastOn" class="seg-btn" data-bottom="cast_on">作り目</button>
+            </div>
+          </div>
+
+          <div class="override-group">
+            <span class="sub-label">上端（編み終わり）</span>
+            <div class="seg-row three-col" role="group" aria-label="上端処理">
+              <button type="button" id="btnTopOpen" class="seg-btn is-active" data-top="open">切りっぱなし</button>
+              <button type="button" id="btnTopBindOff" class="seg-btn" data-top="bind_off">伏せ目</button>
+              <button type="button" id="btnTopCrown" class="seg-btn" data-top="crown_gather">帽子絞り</button>
+            </div>
+          </div>
+        </section>
+
+        <div id="errorBanner" class="error-banner" hidden></div>
+      </aside>
+
+      <!-- Three.js 3D Stage -->
+      <main class="stage-wrap">
+        <div id="stageCanvasHost" class="stage-canvas-host" aria-label="3D編み地プレビュー"></div>
+
+        <!-- Floating Multi-View One-Tap Camera Switcher -->
+        <div id="cameraPresetBar" class="camera-bar" role="group" aria-label="カメラ視点切替">
+          <button type="button" class="cam-btn" id="camFront" data-view="front">表</button>
+          <button type="button" class="cam-btn is-active" id="camAngled" data-view="angled">斜め</button>
+          <button type="button" class="cam-btn" id="camBack" data-view="back">裏</button>
+          <button type="button" class="cam-btn" id="camTop" data-view="top" hidden>真上</button>
+        </div>
+
+        <div class="stage-hint">ドラッグ回転 · ピンチ／ホイール拡大</div>
+      </main>
+    </div>
+
+    <!-- Telemetry Footer Bar -->
+    <footer class="telemetry-bar mono">
+      <div class="telemetry-items">
+        <span id="telVertices">頂点数: —</span>
+        <span id="telBuildMs">生成時間: —</span>
+        <span id="telYarnLen">初期糸長: —</span>
+        <span id="telTriangles" class="desktop-only">ポリゴン: —</span>
+      </div>
+      <div class="telemetry-badges">
+        <span id="webgpuBadge" class="pill pill-muted">WebGPU: 確認中...</span>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -48,6 +48,20 @@ RUN curl -fsSL "https://download.blender.org/release/Blender${BLENDER_MAJOR_MINO
 # uv の導入（高速なPython・パッケージ管理用）
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 
+# Node.js 22 LTS の導入（KEITO-Mobile: Vite / TypeScript / Three.js / Vitest 用）
+ARG NODE_VERSION=22.24.0
+RUN ARCH="$(dpkg --print-architecture)" \
+    && case "${ARCH}" in \
+        amd64) NODE_ARCH="x64" ;; \
+        arm64) NODE_ARCH="arm64" ;; \
+        *) echo "Unsupported arch: ${ARCH}" && exit 1 ;; \
+       esac \
+    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" \
+        -o /tmp/node.tar.xz \
+    && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
+    && rm -f /tmp/node.tar.xz \
+    && node --version && npm --version
+
 # ホストのユーザーとUID/GIDを揃えた開発用ユーザー作成（エージェント作業時のroot権限汚染防止）
 ARG USERNAME=developer
 ARG USER_UID=1000

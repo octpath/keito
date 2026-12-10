@@ -24,6 +24,12 @@ library/yarns/*
 library/patches/*
 !library/patches/.gitkeep
 
+# KEITO-Mobile (Vite / Node.js)
+mobile/node_modules/
+mobile/dist/
+mobile/.vite/
+mobile/src/generated/
+
 # Local env & OS artifacts
 .env
 .env.*

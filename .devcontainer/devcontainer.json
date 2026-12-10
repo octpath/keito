@@ -4,6 +4,7 @@
   "service": "keito-dev",
   "workspaceFolder": "/workspace",
   "remoteUser": "developer",
+  "forwardPorts": [8000, 5173],
   "shutdownAction": "stopCompose",
   "customizations": {
     "vscode": {
