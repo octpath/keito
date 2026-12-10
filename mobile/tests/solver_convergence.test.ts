@@ -1,0 +1,326 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  compileRelaxationProblem,
+  computeMinNonAdjacentDistance,
+  computePhysicsCacheKey,
+  loadPresetPatches,
+  loadPresetYarns,
+  parsePatchText,
+  preparePatchPhysics,
+  runCpuRelaxationSync,
+  SolverManager,
+  type ResampledCenterline,
+  type YarnConfig,
+} from "../src/core/index.ts";
+
+function coreWidthMm(res: ResampledCenterline, pos: Float32Array | Float64Array): number {
+  let c1Sum = 0;
+  let c1Cnt = 0;
+  let cLastSum = 0;
+  let cLastCnt = 0;
+  for (let i = 0; i < res.numPoints; i++) {
+    if (res.isDummy[i] !== 0) continue;
+    if (res.patchCol[i] === 1) {
+      c1Sum += pos[i * 3];
+      c1Cnt++;
+    } else if (res.patchCol[i] === res.origCols) {
+      cLastSum += pos[i * 3];
+      cLastCnt++;
+    }
+  }
+  if (c1Cnt > 0 && cLastCnt > 0) {
+    return Math.abs(cLastSum / cLastCnt - c1Sum / c1Cnt) + res.pitchX;
+  }
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (let i = 0; i < res.numPoints; i++) {
+    if (res.isDummy[i] !== 0) continue;
+    const x = pos[i * 3];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+  }
+  return maxX - minX;
+}
+
+function coreZStats(res: ResampledCenterline, pos: Float32Array | Float64Array): { thickness: number; std: number } {
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  let sumZ = 0;
+  let cnt = 0;
+  for (let i = 0; i < res.numPoints; i++) {
+    if (res.isDummy[i] !== 0) continue;
+    const z = pos[i * 3 + 2];
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+    sumZ += z;
+    cnt++;
+  }
+  const mean = sumZ / Math.max(1, cnt);
+  let varSum = 0;
+  for (let i = 0; i < res.numPoints; i++) {
+    if (res.isDummy[i] !== 0) continue;
+    const dz = pos[i * 3 + 2] - mean;
+    varSum += dz * dz;
+  }
+  return { thickness: maxZ - minZ, std: Math.sqrt(varSum / Math.max(1, cnt)) };
+}
+
+describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
+  const yarns = new Map(loadPresetYarns().map((y) => [y.id, y.config]));
+  const patches = new Map(loadPresetPatches().map((p) => [p.id, p.patch]));
+  const wool = yarns.get("wool_solid_aran")!;
+  const crimson = yarns.get("wool_solid_aran_crimson")!;
+
+  it("converges basic_rib_2x2 with significant draw-in compared to basic_stockinette", () => {
+    const ribPatch = patches.get("basic_rib_2x2")!;
+    const stockPatch = patches.get("basic_stockinette")!;
+
+    const prepRib = preparePatchPhysics(ribPatch, wool, "fast");
+    const probRib = compileRelaxationProblem(prepRib.resampled, wool, {
+      config: prepRib.resolvedConfig,
+      alreadyResolvedConfig: true,
+    });
+    const resRib = runCpuRelaxationSync(probRib, { snapshotInterval: 50 });
+
+    const prepStock = preparePatchPhysics(stockPatch, wool, "fast");
+    const probStock = compileRelaxationProblem(prepStock.resampled, wool, {
+      config: prepStock.resolvedConfig,
+      alreadyResolvedConfig: true,
+    });
+    const resStock = runCpuRelaxationSync(probStock, { snapshotInterval: 50 });
+
+    // Energy drops sharply & coordinates stay finite
+    expect(Number.isFinite(resRib.finalEnergy)).toBe(true);
+    expect(resRib.finalEnergy).toBeLessThan(resRib.initialEnergy * 0.5);
+    expect(resStock.finalEnergy).toBeLessThan(resStock.initialEnergy * 0.5);
+
+    // 2x2 rib draws in noticeably more than plain stockinette
+    const ribW0 = coreWidthMm(prepRib.resampled, prepRib.resampled.points);
+    const ribW1 = coreWidthMm(prepRib.resampled, resRib.positions);
+    const ribDrawIn = (ribW0 - ribW1) / ribW0;
+
+    const stockW0 = coreWidthMm(prepStock.resampled, prepStock.resampled.points);
+    const stockW1 = coreWidthMm(prepStock.resampled, resStock.positions);
+    const stockDrawIn = (stockW0 - stockW1) / stockW0;
+
+    expect(ribDrawIn).toBeGreaterThan(0.0);
+    expect(ribDrawIn).toBeGreaterThan(stockDrawIn + 0.02);
+
+    // 2x2 rib develops deeper 3D Z-corrugation than flat stockinette
+    const ribZ = coreZStats(prepRib.resampled, resRib.positions);
+    const stockZ = coreZStats(prepStock.resampled, resStock.positions);
+    expect(ribZ.std).toBeGreaterThan(stockZ.std * 1.15);
+  }, 30_000);
+
+  it("preserves 3D cable relief and non-penetration clearance on aran_diamond_15x12", () => {
+    const aranPatch = patches.get("aran_diamond_15x12")!;
+    const prep = preparePatchPhysics(aranPatch, wool, "fast");
+    const prob = compileRelaxationProblem(prep.resampled, wool, {
+      config: prep.resolvedConfig,
+      alreadyResolvedConfig: true,
+    });
+    const res = runCpuRelaxationSync(prob, { snapshotInterval: 110 });
+
+    expect(res.finalEnergy).toBeLessThan(res.initialEnergy * 0.4);
+
+    const zStats = coreZStats(prep.resampled, res.positions);
+    // Distinct 3D cable relief (> 2.2 * yarn radius)
+    expect(zStats.thickness).toBeGreaterThan(2.2 * wool.thickness.radius_mm);
+
+    const minDistMm = computeMinNonAdjacentDistance(
+      res.positions,
+      prob.segArcMid,
+      prob.exclusionArcLen,
+    );
+    // Clean non-penetration clearance
+    expect(minDistMm / wool.thickness.radius_mm).toBeGreaterThan(0.85);
+  }, 30_000);
+
+  it("closes circular beanie crown (< 25% of body radius) with level jogless cast-on rim", () => {
+    // 24-stitch x 8-round mini rib + decrease beanie with cast_on & crown_gather
+    const rows = [
+      // Row 8 (top): 12 -> 6 via k2tog
+      "k2tog,.,.,.,k2tog,.,.,.,k2tog,.,.,.,k2tog,.,.,.,k2tog,.,.,.,k2tog,.,.,.",
+      // Row 7: 12 live
+      "k,.,k,.,k,.,k,.,k,.,k,.,k,.,k,.,k,.,k,.,k,.,k,.",
+      // Row 6: 24 -> 12 via k2tog
+      "k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.",
+      // Rows 5..4: stockinette body
+      "k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k",
+      "k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k",
+      // Rows 3..1: 2x2 rib brim
+      "k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p",
+      "k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p",
+      "k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p",
+    ].join("\n");
+
+    const hatPatch = parsePatchText(rows, {
+      name: "mini_beanie_24x8",
+      knittingMode: "circular",
+      bottomEdge: "cast_on",
+      topEdge: "crown_gather",
+    });
+
+    const prep = preparePatchPhysics(hatPatch, wool, "fast");
+    const prob = compileRelaxationProblem(prep.resampled, wool, {
+      config: prep.resolvedConfig,
+      alreadyResolvedConfig: true,
+    });
+    const res = runCpuRelaxationSync(prob, { snapshotInterval: 110 });
+    expect(Number.isFinite(res.finalEnergy)).toBe(true);
+
+    // Measure body cylinder radius (row 4) vs crown gather apex radius
+    let bodyRSum = 0;
+    let bodyCnt = 0;
+    let crownRSum = 0;
+    let crownCnt = 0;
+    let coMinY = Infinity;
+    let coMaxY = -Infinity;
+
+    for (let i = 0; i < prep.resampled.numPoints; i++) {
+      const pk = prep.resampled.pointKind[i];
+      const pr = prep.resampled.patchRow[i];
+      const r = Math.hypot(res.positions[i * 3], res.positions[i * 3 + 2]);
+      const y = res.positions[i * 3 + 1];
+
+      if (pr === 4 && pk !== "bor_step") {
+        bodyRSum += r;
+        bodyCnt++;
+      }
+      if (pk === "crown_gather") {
+        crownRSum += r;
+        crownCnt++;
+      }
+      if (pk === "cast_on") {
+        if (y < coMinY) coMinY = y;
+        if (y > coMaxY) coMaxY = y;
+      }
+    }
+
+    const bodyR = bodyRSum / Math.max(1, bodyCnt);
+    const crownR = crownRSum / Math.max(1, crownCnt);
+    // Crown closes tightly to < 25% of body radius!
+    expect(crownR).toBeLessThan(0.25 * bodyR);
+    // Bottom cast-on rim stays horizontal (no 1-course helical BOR cliff!)
+    expect(coMaxY - coMinY).toBeLessThan(0.85 * prep.resampled.pitchY);
+  }, 30_000);
+
+  it("shares identical physicsCacheKey across color-only yarn changes for 0ms re-skinning", async () => {
+    const patch = patches.get("basic_rib_2x2")!;
+    const keyWool = computePhysicsCacheKey(patch, wool, "fast");
+    const keyCrimson = computePhysicsCacheKey(patch, crimson, "fast");
+    expect(keyWool).toBe(keyCrimson);
+
+    // Changing only twist/fuzz/luster also preserves physicsCacheKey
+    const fuzzyWool: YarnConfig = {
+      ...wool,
+      surface: {
+        ...wool.surface,
+        fuzz: { density: 0.9, length_mm: 3.5 },
+        twist: { plies: 4, direction: "Z", pitch_mm: 9.0, definition: 0.9 },
+      },
+    };
+    expect(computePhysicsCacheKey(patch, fuzzyWool, "fast")).toBe(keyWool);
+
+    // Changing radius or compressibility invalidates physicsCacheKey
+    const thickWool: YarnConfig = {
+      ...wool,
+      thickness: { ...wool.thickness, radius_mm: wool.thickness.radius_mm * 1.15 },
+    };
+    expect(computePhysicsCacheKey(patch, thickWool, "fast")).not.toBe(keyWool);
+
+    // End-to-end SolverManager LRU cache hit verification
+    const manager = new SolverManager(8);
+    const prep1 = preparePatchPhysics(patch, wool, "fast", { iterations: 20 });
+    const run1 = await manager.relaxPrepared(prep1, wool, {
+      preference: "cpu-worker",
+      quality: "fast",
+    });
+    expect(run1.cacheHit).toBe(false);
+
+    const prep2 = preparePatchPhysics(patch, crimson, "fast", { iterations: 20 });
+    const run2 = await manager.relaxPrepared(prep2, crimson, {
+      preference: "cpu-worker",
+      quality: "fast",
+    });
+    expect(run2.cacheHit).toBe(true);
+    expect(run2.result.elapsedMs).toBe(0);
+    expect(run2.result.positions).toBe(run1.result.positions);
+    manager.dispose();
+  });
+
+  it("cross-checks convergence metrics against Python relax_patch on compact 2x2 rib", () => {
+    const repoRoot = path.resolve(process.cwd(), "..");
+    let pyJson: string;
+    try {
+      pyJson = execFileSync(
+        "uv",
+        [
+          "run",
+          "python",
+          "-c",
+          `
+import json
+from keito.parsers import load_yarn_file, parse_patch_text
+from keito.solver.relax import SolverConfig, relax_patch
+
+yarn = load_yarn_file("examples/yarns/wool_solid_aran.yaml")
+csv = "\\n".join(["k,k,p,p,k,k,p,p"] * 6)
+patch = parse_patch_text(csv, name="parity_rib_8x6")
+cfg = SolverConfig(device="cpu", iterations=100)
+_, res = relax_patch(patch, yarn, solver_config=cfg)
+print(json.dumps({
+  "initial_energy": res.metrics.initial_energy,
+  "final_energy": res.metrics.final_energy,
+  "draw_in": res.metrics.core_draw_in_ratio,
+  "final_min_dist_r": res.metrics.final_min_dist_r,
+  "z_std": res.metrics.core_z_std_relaxed_mm,
+}))
+`,
+        ],
+        { cwd: repoRoot, encoding: "utf8", timeout: 60000 },
+      );
+    } catch {
+      // Skip live Python subprocess parity if uv/Python is unavailable in pure-Node CI
+      return;
+    }
+
+    const py = JSON.parse(pyJson.trim()) as {
+      initial_energy: number;
+      final_energy: number;
+      draw_in: number;
+      final_min_dist_r: number;
+      z_std: number;
+    };
+
+    const csv = Array(6).fill("k,k,p,p,k,k,p,p").join("\n");
+    const patch = parsePatchText(csv, { name: "parity_rib_8x6" });
+    const prep = preparePatchPhysics(patch, wool, "fast", { iterations: 100 });
+    const prob = compileRelaxationProblem(prep.resampled, wool, {
+      config: prep.resolvedConfig,
+      alreadyResolvedConfig: true,
+    });
+    const ts = runCpuRelaxationSync(prob, { snapshotInterval: 100 });
+
+    const tsW0 = coreWidthMm(prep.resampled, prep.resampled.points);
+    const tsW1 = coreWidthMm(prep.resampled, ts.positions);
+    const tsDrawIn = (tsW0 - tsW1) / tsW0;
+    const tsMinDistR =
+      computeMinNonAdjacentDistance(ts.positions, prob.segArcMid, prob.exclusionArcLen) /
+      wool.thickness.radius_mm;
+    const tsZStd = coreZStats(prep.resampled, ts.positions).std;
+
+    // Exact initial energy agreement (same topology + same formulas!)
+    const initRelDiff = Math.abs(ts.initialEnergy - py.initial_energy) / Math.max(1, py.initial_energy);
+    expect(initRelDiff).toBeLessThan(1e-3);
+
+    // Final energy, draw-in, clearance, and Z-corrugation closely match PyTorch Adam!
+    const finalRelDiff = Math.abs(ts.finalEnergy - py.final_energy) / Math.max(1, py.final_energy);
+    expect(finalRelDiff).toBeLessThan(0.05);
+    expect(Math.abs(tsDrawIn - py.draw_in)).toBeLessThan(0.02);
+    expect(Math.abs(tsMinDistR - py.final_min_dist_r)).toBeLessThan(0.08);
+    expect(Math.abs(tsZStd - py.z_std)).toBeLessThan(0.15);
+  }, 30_000);
+});

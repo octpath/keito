@@ -1,12 +1,13 @@
 /**
  * High-performance Three.js yarn tube mesh builder using Parallel-Transport (Bishop) frames,
- * per-vertex slub radii, Oklab/melange/tweed/solid vertex colors, and procedural ply-twist bump.
+ * per-vertex slub radii, Oklab/melange/tweed/solid vertex colors, procedural ply-twist bump,
+ * and zero-reallocation in-place `updatePositions()` for 60fps live relaxation animation.
  */
 
 import * as THREE from "three";
 import { evaluateYarnVertexLinearRgb } from "../core/models/color.ts";
 import type { YarnConfig } from "../core/models/yarn.ts";
-import type { ResampledCenterline } from "../core/topology/resample.ts";
+import { computeVisibleArcLengthsMm, type ResampledCenterline } from "../core/topology/resample.ts";
 
 export interface BuiltYarnScene {
   readonly group: THREE.Group;
@@ -15,6 +16,11 @@ export interface BuiltYarnScene {
   readonly boundingRadius: number;
   readonly visibleVertexCount: number;
   readonly triangleCount: number;
+  /**
+   * Fast in-place update of tube `position` & `normal` buffers and bobble positions
+   * without reallocating BufferGeometry, indices, UVs, vertex colors, or materials.
+   */
+  updatePositions(newPoints: Float32Array | Float64Array): void;
   dispose(): void;
 }
 
@@ -82,20 +88,12 @@ function extractVisibleRuns(isDummy: Uint8Array): Array<[number, number]> {
   return runs;
 }
 
-export function buildYarnMesh(
-  resampled: ResampledCenterline,
-  yarn: YarnConfig,
-  options: { radialSegments?: number } = {},
-): BuiltYarnScene {
-  const radialSegs = options.radialSegments ?? (resampled.numPoints > 25000 ? 6 : 8);
-  const ringStride = radialSegs + 1;
-
-  const pts = resampled.points;
-  const radii = resampled.radiiMm;
-  const visArc = resampled.visibleArcLengths;
-  const runs = extractVisibleRuns(resampled.isDummy);
-
-  // Compute bounding box over visible points to center the mesh at (0, 0, 0)
+function computeVisibleBounds(
+  pts: Float32Array | Float64Array,
+  runs: Array<[number, number]>,
+  outCenter: THREE.Vector3,
+  outSize: THREE.Vector3,
+): number {
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
@@ -103,6 +101,7 @@ export function buildYarnMesh(
   let maxY = -Infinity;
   let maxZ = -Infinity;
   let visibleVertexCount = 0;
+
   for (const [rStart, rEnd] of runs) {
     for (let i = rStart; i <= rEnd; i++) {
       visibleVertexCount++;
@@ -117,50 +116,35 @@ export function buildYarnMesh(
       if (z > maxZ) maxZ = z;
     }
   }
-  const cx = 0.5 * (minX + maxX);
-  const cy = 0.5 * (minY + maxY);
-  const cz = 0.5 * (minZ + maxZ);
-  const size = new THREE.Vector3(
+  outCenter.set(0.5 * (minX + maxX), 0.5 * (minY + maxY), 0.5 * (minZ + maxZ));
+  outSize.set(
     Math.max(1, maxX - minX),
     Math.max(1, maxY - minY),
     Math.max(1, maxZ - minZ),
   );
-  const center = new THREE.Vector3(cx, cy, cz);
+  return visibleVertexCount;
+}
 
-  // Pre-evaluate per-centerline linear RGB vertex colors along visible arc length
-  const twistPitch = Math.max(2.0, yarn.surface.twist.pitch_mm);
-  const centerlineColors = evaluateYarnVertexLinearRgb(visArc, yarn.color, twistPitch);
-
-  // Pre-calculate exact vertex & index buffer sizes
-  let totalVerts = 0;
-  let totalIndices = 0;
-  for (const [rStart, rEnd] of runs) {
-    const len = rEnd - rStart + 1;
-    totalVerts += len * ringStride;
-    totalIndices += (len - 1) * radialSegs * 6;
-  }
-
-  const positions = new Float32Array(totalVerts * 3);
-  const normals = new Float32Array(totalVerts * 3);
-  const uvs = new Float32Array(totalVerts * 2);
-  const colors = new Float32Array(totalVerts * 3);
-  const indices = new Uint32Array(totalIndices);
-
-  // Precompute unit circle cosines/sines
-  const cosTable = new Float64Array(ringStride);
-  const sinTable = new Float64Array(ringStride);
-  for (let j = 0; j < ringStride; j++) {
-    const a = (2.0 * Math.PI * j) / radialSegs;
-    cosTable[j] = Math.cos(a);
-    sinTable[j] = Math.sin(a);
-  }
-
+/**
+ * Fill `positions` and `normals` buffers in-place along all visible runs using Bishop frames.
+ */
+function writeTubePositionsAndNormals(
+  pts: Float32Array | Float64Array,
+  radii: Float64Array,
+  runs: Array<[number, number]>,
+  ringStride: number,
+  cosTable: Float64Array,
+  sinTable: Float64Array,
+  cx: number,
+  cy: number,
+  cz: number,
+  positions: Float32Array,
+  normals: Float32Array,
+): void {
   let vOffset = 0;
-  let iOffset = 0;
 
   for (const [rStart, rEnd] of runs) {
     const runLen = rEnd - rStart + 1;
-    const baseV = vOffset;
 
     // Initial tangent
     let tx = pts[(rStart + 1) * 3] - pts[rStart * 3];
@@ -172,10 +156,9 @@ export function buildYarnMesh(
     tz /= tLen;
 
     // Initial reference vector perpendicular to initial tangent
-    let rx = Math.abs(tz) < 0.9 ? 0.0 : 1.0;
-    let ry = 0.0;
-    let rz = Math.abs(tz) < 0.9 ? 1.0 : 0.0;
-    // N = normalize(R - (R·T) T)
+    const rx = Math.abs(tz) < 0.9 ? 0.0 : 1.0;
+    const ry = 0.0;
+    const rz = Math.abs(tz) < 0.9 ? 1.0 : 0.0;
     const dotRT = rx * tx + ry * ty + rz * tz;
     let nx = rx - dotRT * tx;
     let ny = ry - dotRT * ty;
@@ -235,11 +218,6 @@ export function buildYarnMesh(
       }
 
       const rad = radii[idx];
-      const vCoord = visArc[idx] / twistPitch;
-      const cr = centerlineColors[idx * 3];
-      const cg = centerlineColors[idx * 3 + 1];
-      const cb = centerlineColors[idx * 3 + 2];
-
       for (let j = 0; j < ringStride; j++) {
         const ca = cosTable[j];
         const sa = sinTable[j];
@@ -248,7 +226,6 @@ export function buildYarnMesh(
         const rnz = ca * nz + sa * bz;
 
         const v3 = vOffset * 3;
-        const v2 = vOffset * 2;
         positions[v3] = px + rad * rnx;
         positions[v3 + 1] = py + rad * rny;
         positions[v3 + 2] = pz + rad * rnz;
@@ -257,13 +234,103 @@ export function buildYarnMesh(
         normals[v3 + 1] = rny;
         normals[v3 + 2] = rnz;
 
+        vOffset++;
+      }
+    }
+  }
+}
+
+export function buildYarnMesh(
+  resampled: ResampledCenterline,
+  yarn: YarnConfig,
+  options: {
+    radialSegments?: number;
+    overridePositions?: Float32Array | Float64Array;
+  } = {},
+): BuiltYarnScene {
+  const radialSegs = options.radialSegments ?? (resampled.numPoints > 25000 ? 6 : 8);
+  const ringStride = radialSegs + 1;
+
+  const pts = options.overridePositions ?? resampled.points;
+  const radii = resampled.radiiMm;
+  const runs = extractVisibleRuns(resampled.isDummy);
+
+  // Recompute visible arc length if overridePositions provided so gradient colors match relaxed yarn length
+  let visArc: Float64Array;
+  if (options.overridePositions) {
+    const pts64 =
+      options.overridePositions instanceof Float64Array
+        ? options.overridePositions
+        : Float64Array.from(options.overridePositions);
+    visArc = computeVisibleArcLengthsMm(pts64, resampled.isDummy);
+  } else {
+    visArc = resampled.visibleArcLengths;
+  }
+
+  const center = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  const visibleVertexCount = computeVisibleBounds(pts, runs, center, size);
+
+  const twistPitch = Math.max(2.0, yarn.surface.twist.pitch_mm);
+  const centerlineColors = evaluateYarnVertexLinearRgb(visArc, yarn.color, twistPitch);
+
+  let totalVerts = 0;
+  let totalIndices = 0;
+  for (const [rStart, rEnd] of runs) {
+    const len = rEnd - rStart + 1;
+    totalVerts += len * ringStride;
+    totalIndices += (len - 1) * radialSegs * 6;
+  }
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const colors = new Float32Array(totalVerts * 3);
+  const indices = new Uint32Array(totalIndices);
+
+  const cosTable = new Float64Array(ringStride);
+  const sinTable = new Float64Array(ringStride);
+  for (let j = 0; j < ringStride; j++) {
+    const a = (2.0 * Math.PI * j) / radialSegs;
+    cosTable[j] = Math.cos(a);
+    sinTable[j] = Math.sin(a);
+  }
+
+  writeTubePositionsAndNormals(
+    pts,
+    radii,
+    runs,
+    ringStride,
+    cosTable,
+    sinTable,
+    center.x,
+    center.y,
+    center.z,
+    positions,
+    normals,
+  );
+
+  // Populate static UVs, vertex colors, and triangle indices once
+  let vOffset = 0;
+  let iOffset = 0;
+  for (const [rStart, rEnd] of runs) {
+    const runLen = rEnd - rStart + 1;
+    const baseV = vOffset;
+    for (let k = 0; k < runLen; k++) {
+      const idx = rStart + k;
+      const vCoord = visArc[idx] / twistPitch;
+      const cr = centerlineColors[idx * 3];
+      const cg = centerlineColors[idx * 3 + 1];
+      const cb = centerlineColors[idx * 3 + 2];
+
+      for (let j = 0; j < ringStride; j++) {
+        const v3 = vOffset * 3;
+        const v2 = vOffset * 2;
         uvs[v2] = j / radialSegs;
         uvs[v2 + 1] = vCoord;
-
         colors[v3] = cr;
         colors[v3 + 1] = cg;
         colors[v3 + 2] = cb;
-
         vOffset++;
       }
     }
@@ -286,9 +353,14 @@ export function buildYarnMesh(
     }
   }
 
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  const normAttr = new THREE.BufferAttribute(normals, 3);
+  normAttr.setUsage(THREE.DynamicDrawUsage);
+
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+  geometry.setAttribute("position", posAttr);
+  geometry.setAttribute("normal", normAttr);
   geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
@@ -308,9 +380,11 @@ export function buildYarnMesh(
   yarnMesh.name = "KEITO_YarnTube";
   group.add(yarnMesh);
 
-  // Optional bobble (mb) plush spheres positioned at BobbleMarkers
+  // Track bobble meshes + their constituent vertex indices for live in-place repositioning
   const extraGeos: THREE.BufferGeometry[] = [];
   const extraMats: THREE.Material[] = [];
+  const bobbleBindings: Array<{ mesh: THREE.Mesh; vertexIndices: number[]; fallbackPos: readonly [number, number, number] }> = [];
+
   if (resampled.bobbleMarkers.length > 0) {
     const bobbleGeo = new THREE.SphereGeometry(yarn.thickness.radius_mm * 2.15, 16, 12);
     extraGeos.push(bobbleGeo);
@@ -327,17 +401,58 @@ export function buildYarnMesh(
       bumpScale: 0.16 * yarn.thickness.radius_mm,
     });
     extraMats.push(bobbleMat);
+
     for (const m of resampled.bobbleMarkers) {
+      const vIdxs: number[] = [];
+      for (let i = 0; i < resampled.numPoints; i++) {
+        if (
+          resampled.pointKind[i] === "bobble" &&
+          resampled.patchRow[i] === m.patchRow &&
+          resampled.patchCol[i] === m.patchCol
+        ) {
+          vIdxs.push(i);
+        }
+      }
       const sph = new THREE.Mesh(bobbleGeo, bobbleMat);
-      sph.position.set(m.positionMm[0] - cx, m.positionMm[1] - cy, m.positionMm[2] - cz);
+      bobbleBindings.push({ mesh: sph, vertexIndices: vIdxs, fallbackPos: m.positionMm });
       group.add(sph);
     }
   }
+
+  const updateBobbles = (curPts: Float32Array | Float64Array, cx: number, cy: number, cz: number) => {
+    for (const b of bobbleBindings) {
+      if (b.vertexIndices.length > 0) {
+        let sx = 0;
+        let sy = 0;
+        let sz = 0;
+        for (const vi of b.vertexIndices) {
+          sx += curPts[vi * 3];
+          sy += curPts[vi * 3 + 1];
+          sz += curPts[vi * 3 + 2];
+        }
+        const inv = 1.0 / b.vertexIndices.length;
+        b.mesh.position.set(sx * inv - cx, sy * inv - cy, sz * inv - cz);
+      } else {
+        b.mesh.position.set(
+          b.fallbackPos[0] - cx,
+          b.fallbackPos[1] - cy,
+          b.fallbackPos[2] - cz,
+        );
+      }
+    }
+  };
+
+  updateBobbles(pts, center.x, center.y, center.z);
 
   const boundingRadius = Math.max(
     geometry.boundingSphere?.radius ?? size.length() * 0.5,
     10.0,
   );
+
+  // Anchor the initial center so live animation doesn't jitter the camera framing
+  const anchorCenterX = center.x;
+  const anchorCenterY = center.y;
+  const anchorCenterZ = center.z;
 
   return {
     group,
@@ -346,6 +461,26 @@ export function buildYarnMesh(
     boundingRadius,
     visibleVertexCount,
     triangleCount: Math.floor(totalIndices / 3),
+    updatePositions(newPoints: Float32Array | Float64Array) {
+      if (newPoints.length !== resampled.numPoints * 3) return;
+      writeTubePositionsAndNormals(
+        newPoints,
+        radii,
+        runs,
+        ringStride,
+        cosTable,
+        sinTable,
+        anchorCenterX,
+        anchorCenterY,
+        anchorCenterZ,
+        positions,
+        normals,
+      );
+      posAttr.needsUpdate = true;
+      normAttr.needsUpdate = true;
+      updateBobbles(newPoints, anchorCenterX, anchorCenterY, anchorCenterZ);
+      geometry.computeBoundingSphere();
+    },
     dispose() {
       geometry.dispose();
       material.dispose();

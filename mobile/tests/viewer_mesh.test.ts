@@ -44,6 +44,16 @@ describe("Three.js Yarn Tube Mesh Builder", () => {
       }
     }
     expect(colOk).toBe(true);
+
+    // Verify zero-reallocation in-place updatePositions updates vertex buffer cleanly
+    const origX0 = pos.array[0];
+    const shifted = new Float32Array(res.numPoints * 3);
+    for (let i = 0; i < shifted.length; i++) {
+      shifted[i] = res.points[i] + (i % 3 === 2 ? 1.5 : 0.0);
+    }
+    built.updatePositions(shifted);
+    expect(mesh.geometry.getAttribute("position")).toBe(pos); // exact same BufferAttribute instance!
+    expect(Math.abs(pos.array[0] - origX0)).toBeLessThan(1e-3);
     built.dispose();
   });
 

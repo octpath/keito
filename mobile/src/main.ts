@@ -1,13 +1,14 @@
 /**
- * KEITO-Mobile Phase M1 Entrypoint:
- * - Loads single-source-of-truth presets from `../examples/` via `virtual:keito-presets`
- * - Runs pure-TypeScript 3D topology + arc-length resampling
- * - Renders interactive Three.js yarn tube mesh with multi-view camera switching & telemetry
+ * KEITO-Mobile Phase M2 Entrypoint:
+ * - Single-source-of-truth presets from `../examples/` via `virtual:keito-presets`
+ * - Pure-TypeScript 3D topology + resampling + PyTorch-free analytical-gradient physics solver
+ * - Dual backend: WebGPU WGSL Compute (preferred when supported) / CPU Web Worker fallback
+ * - 60fps live relaxation animation via in-place BufferGeometry updates + 0ms LRU physics cache
  */
 
 import "./styles.css";
 import {
-  generateTopology,
+  computeVisibleYarnLengthM,
   getEffectiveCycleLengthM,
   getEffectiveGradientStops,
   getNormalizedGauge,
@@ -15,16 +16,22 @@ import {
   loadPresetPatches,
   loadPresetYarns,
   parsePatchText,
-  resampleTopology,
+  preparePatchPhysics,
+  QUALITY_ITERATIONS,
+  SolverManager,
   type BottomEdgeMode,
   type KnittingMode,
+  type PreparedPatchPhysics,
   type PresetPatchEntry,
   type PresetYarnEntry,
+  type SolverBackendKind,
+  type SolverBackendPreference,
+  type SolverQualityPreset,
   type TopEdgeMode,
   type YarnConfig,
 } from "./core/index.ts";
 import { YarnStage, type CameraPresetView } from "./viewer/YarnStage.ts";
-import { buildYarnMesh } from "./viewer/yarnMeshBuilder.ts";
+import { buildYarnMesh, type BuiltYarnScene } from "./viewer/yarnMeshBuilder.ts";
 
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -52,35 +59,27 @@ function buildSwatchCss(yarn: YarnConfig): string {
   return `linear-gradient(90deg, ${parts.join(", ")})`;
 }
 
-async function detectWebGpuBadge(): Promise<void> {
-  const badge = el<HTMLSpanElement>("webgpuBadge");
-  const nav = navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown | null> } };
-  if (!nav.gpu) {
-    badge.textContent = "WebGPU: 非対応";
-    badge.className = "pill pill-warn";
-    return;
-  }
-  try {
-    const adapter = await nav.gpu.requestAdapter();
-    if (adapter) {
-      badge.textContent = "WebGPU: 対応";
-      badge.className = "pill pill-ok";
-    } else {
-      badge.textContent = "WebGPU: 非対応";
-      badge.className = "pill pill-warn";
-    }
-  } catch {
-    badge.textContent = "WebGPU: 非対応";
-    badge.className = "pill pill-warn";
-  }
+function formatBackendLabel(kind: SolverBackendKind): string {
+  if (kind === "webgpu") return "WebGPU";
+  if (kind === "cpu-worker") return "CPU Worker";
+  return "初期形状";
 }
 
 function bootstrap(): void {
   const yarns: PresetYarnEntry[] = loadPresetYarns();
   const patches: PresetPatchEntry[] = loadPresetPatches();
+  const solverManager = new SolverManager(24);
 
   const yarnSelect = el<HTMLSelectElement>("yarnSelect");
   const patchSelect = el<HTMLSelectElement>("patchSelect");
+  const backendSelect = el<HTMLSelectElement>("backendSelect");
+  const btnRelaxToggle = el<HTMLButtonElement>("btnRelaxToggle");
+  const btnCompareToggle = el<HTMLButtonElement>("btnCompareToggle");
+  const progressFill = el<HTMLDivElement>("solverProgressFill");
+  const progressText = el<HTMLDivElement>("solverProgressText");
+  const cacheStatusBadge = el<HTMLSpanElement>("cacheStatusBadge");
+  const activeBackendBadge = el<HTMLSpanElement>("activeBackendBadge");
+  const phaseBadge = el<HTMLSpanElement>("phaseBadge");
   const errorBanner = el<HTMLDivElement>("errorBanner");
 
   for (const y of yarns) {
@@ -108,6 +107,30 @@ function bootstrap(): void {
   let activeBottom: BottomEdgeMode = defaultPatch?.patch.bottomEdge ?? "open";
   let activeTop: TopEdgeMode = defaultPatch?.patch.topEdge ?? "open";
   let activeView: CameraPresetView = "angled";
+  let activeQuality: SolverQualityPreset = "standard";
+  let activeBackendPref: SolverBackendPreference = "auto";
+
+  // Live scene & relaxation state
+  let currentPrepared: PreparedPatchPhysics | null = null;
+  let currentBuilt: BuiltYarnScene | null = null;
+  let currentInitialPositions: Float32Array | null = null;
+  let currentRelaxedPositions: Float32Array | null = null;
+  let showingInitial = false;
+  let isRelaxing = false;
+  let activeAbortController: AbortController | null = null;
+  let runSeq = 0;
+
+  const updateCompareButton = () => {
+    const hasRelaxed = currentRelaxedPositions !== null;
+    btnCompareToggle.disabled = !hasRelaxed || isRelaxing;
+    btnCompareToggle.classList.toggle("is-initial", showingInitial && hasRelaxed);
+    btnCompareToggle.textContent = showingInitial ? "表示: 初期形状 → 緩和後へ" : "表示: 緩和後 → 初期へ";
+  };
+
+  const updateRelaxButton = () => {
+    btnRelaxToggle.classList.toggle("is-running", isRelaxing);
+    btnRelaxToggle.textContent = isRelaxing ? "⏸ 停止" : "▶ 再緩和";
+  };
 
   const syncModeButtons = () => {
     el("btnModeFlat").classList.toggle("is-active", activeMode === "flat");
@@ -117,6 +140,10 @@ function bootstrap(): void {
     el("btnTopOpen").classList.toggle("is-active", activeTop === "open");
     el("btnTopBindOff").classList.toggle("is-active", activeTop === "bind_off");
     el("btnTopCrown").classList.toggle("is-active", activeTop === "crown_gather");
+
+    el("btnQualFast").classList.toggle("is-active", activeQuality === "fast");
+    el("btnQualStd").classList.toggle("is-active", activeQuality === "standard");
+    el("btnQualHigh").classList.toggle("is-active", activeQuality === "high");
 
     const isCirc = activeMode === "circular";
     el("camFront").textContent = isCirc ? "正面" : "表";
@@ -135,10 +162,23 @@ function bootstrap(): void {
     }
   };
 
-  const rebuildScene = () => {
+  const cancelActiveRelaxation = () => {
+    if (activeAbortController) {
+      activeAbortController.abort();
+      activeAbortController = null;
+    }
+    isRelaxing = false;
+    updateRelaxButton();
+    updateCompareButton();
+  };
+
+  const runRelaxation = async (options: { bypassCache?: boolean } = {}) => {
     const yarnRec = yarns.find((y) => y.id === yarnSelect.value) ?? yarns[0];
     const patchRec = patches.find((p) => p.id === patchSelect.value) ?? patches[0];
     if (!yarnRec || !patchRec) return;
+
+    cancelActiveRelaxation();
+    const mySeq = ++runSeq;
 
     errorBanner.hidden = true;
     errorBanner.textContent = "";
@@ -154,18 +194,15 @@ function bootstrap(): void {
         topEdge: effTop,
       });
 
-      const topo = generateTopology(patch, yarnRec.config);
-      const resampled = resampleTopology(topo, yarnRec.config, {
-        spacingRadiusScale: 0.8,
-        restLengthScale: 0.9,
-        cableExtraSlackPerCol: 0.11,
-      });
-      const built = buildYarnMesh(resampled, yarnRec.config);
-      const elapsedMs = performance.now() - t0;
+      const prepared = preparePatchPhysics(patch, yarnRec.config, activeQuality);
+      currentPrepared = prepared;
+      const resampled = prepared.resampled;
+      const initPts = new Float32Array(resampled.numPoints * 3);
+      for (let i = 0; i < initPts.length; i++) initPts[i] = resampled.points[i];
+      currentInitialPositions = initPts;
+      showingInitial = false;
 
-      stage.setYarnScene(built, patch.knittingMode, activeView);
-
-      // Update yarn & patch metadata cards
+      // Update yarn & patch metadata cards immediately
       const ng = getNormalizedGauge(yarnRec.config);
       el("yarnColorPreview").style.background = buildSwatchCss(yarnRec.config);
       el("yarnMeta").textContent =
@@ -181,18 +218,131 @@ function bootstrap(): void {
         `${patch.knittingMode === "circular" ? "輪編み" : "平編み"} · ${liveDesc}` +
         (patch.hasShaping ? " · 増減目あり" : "");
 
-      // Update telemetry footer
-      el("telVertices").textContent = `頂点数: ${resampled.numPoints.toLocaleString()} (表示 ${built.visibleVertexCount.toLocaleString()})`;
-      el("telBuildMs").textContent = `生成時間: ${elapsedMs.toFixed(1)} ms`;
-      el("telYarnLen").textContent = `初期糸長: ${resampled.estimatedYarnLengthM.toFixed(2)} m`;
+      // Check physics LRU cache FIRST for instant 0ms color/texture re-skinning!
+      const cached = !options.bypassCache ? solverManager.getCached(prepared.cacheKey) : undefined;
+      if (cached && cached.positions.length === initPts.length) {
+        currentRelaxedPositions = cached.positions;
+        const built = buildYarnMesh(resampled, yarnRec.config, {
+          overridePositions: cached.positions,
+        });
+        const buildMs = performance.now() - t0;
+        currentBuilt = built;
+        stage.setYarnScene(built, patch.knittingMode, activeView);
+
+        const totalSteps = QUALITY_ITERATIONS[activeQuality];
+        progressFill.style.width = "100%";
+        progressText.textContent =
+          `Step ${cached.iterations} / ${totalSteps} · キャッシュ即適用 (0ms) · 実測糸長 ${cached.estimatedYarnLengthM.toFixed(2)} m`;
+        cacheStatusBadge.textContent = "キャッシュ HIT (0ms)";
+        cacheStatusBadge.className = "pill pill-ok mono";
+        activeBackendBadge.textContent = `実行: ${formatBackendLabel(cached.backend as SolverBackendKind)} (cache)`;
+        activeBackendBadge.className = "pill pill-ok";
+        phaseBadge.textContent = "Phase M2: 物理緩和済み (0ms着せ替え)";
+
+        el("telVertices").textContent =
+          `頂点数: ${resampled.numPoints.toLocaleString()} (表示 ${built.visibleVertexCount.toLocaleString()})`;
+        el("telBuildMs").textContent = `生成時間: ${buildMs.toFixed(1)} ms`;
+        el("telYarnLen").textContent = `実測糸長: ${cached.estimatedYarnLengthM.toFixed(2)} m`;
+        el("telTriangles").textContent = `ポリゴン: ${built.triangleCount.toLocaleString()}`;
+        updateRelaxButton();
+        updateCompareButton();
+        return;
+      }
+
+      // Cache MISS: display initial geometry immediately, then animate relaxation in-place!
+      currentRelaxedPositions = null;
+      const built = buildYarnMesh(resampled, yarnRec.config);
+      const buildMs = performance.now() - t0;
+      currentBuilt = built;
+      stage.setYarnScene(built, patch.knittingMode, activeView);
+
+      el("telVertices").textContent =
+        `頂点数: ${resampled.numPoints.toLocaleString()} (表示 ${built.visibleVertexCount.toLocaleString()})`;
+      el("telBuildMs").textContent = `初期生成: ${buildMs.toFixed(1)} ms`;
+      el("telYarnLen").textContent = `実測糸長: ${resampled.estimatedYarnLengthM.toFixed(2)} m`;
       el("telTriangles").textContent = `ポリゴン: ${built.triangleCount.toLocaleString()}`;
+
+      const totalSteps = prepared.resolvedConfig.iterations;
+      progressFill.style.width = "0%";
+      progressText.textContent = `Step 0 / ${totalSteps} · 計算開始... · 実測糸長 ${resampled.estimatedYarnLengthM.toFixed(2)} m`;
+      cacheStatusBadge.textContent = "緩和計算中...";
+      cacheStatusBadge.className = "pill pill-warn mono";
+      phaseBadge.textContent = "Phase M2: 物理緩和中...";
+
+      const ac = new AbortController();
+      activeAbortController = ac;
+      isRelaxing = true;
+      updateRelaxButton();
+      updateCompareButton();
+
+      const { result } = await solverManager.relaxPrepared(prepared, yarnRec.config, {
+        preference: activeBackendPref,
+        quality: activeQuality,
+        snapshotInterval: 10,
+        signal: ac.signal,
+        bypassCache: options.bypassCache,
+        onProgress: (ev) => {
+          if (mySeq !== runSeq || !currentBuilt) return;
+          if (ev.snapshotPositions) {
+            currentBuilt.updatePositions(ev.snapshotPositions);
+          }
+          progressFill.style.width = `${(ev.progress * 100).toFixed(1)}%`;
+          progressText.textContent =
+            `Step ${ev.step} / ${ev.totalSteps} · ${ev.msPerStep.toFixed(1)} ms/step · 実測糸長 ${ev.estimatedYarnLengthM.toFixed(2)} m`;
+          el("telYarnLen").textContent = `実測糸長: ${ev.estimatedYarnLengthM.toFixed(2)} m`;
+          activeBackendBadge.textContent = `実行: ${formatBackendLabel(ev.backend)}`;
+          activeBackendBadge.className =
+            ev.backend === "webgpu" ? "pill pill-ok" : "pill pill-phase";
+        },
+      });
+
+      if (mySeq !== runSeq) return;
+
+      isRelaxing = false;
+      activeAbortController = null;
+
+      if (result.cancelled) {
+        cacheStatusBadge.textContent = "停止";
+        cacheStatusBadge.className = "pill pill-muted mono";
+        phaseBadge.textContent = "Phase M2: 緩和停止";
+        updateRelaxButton();
+        updateCompareButton();
+        return;
+      }
+
+      currentRelaxedPositions = result.positions;
+      if (currentBuilt) {
+        currentBuilt.updatePositions(result.positions);
+      }
+
+      const msPerStep = result.iterations > 0 ? result.elapsedMs / result.iterations : 0;
+      progressFill.style.width = "100%";
+      progressText.textContent =
+        `Step ${result.iterations} / ${totalSteps} · ${msPerStep.toFixed(1)} ms/step · 実測糸長 ${result.estimatedYarnLengthM.toFixed(2)} m`;
+      cacheStatusBadge.textContent = `完了 (${(result.elapsedMs / 1000).toFixed(2)}s)`;
+      cacheStatusBadge.className = "pill pill-ok mono";
+      activeBackendBadge.textContent = `実行: ${formatBackendLabel(result.backend)}`;
+      activeBackendBadge.className =
+        result.backend === "webgpu" ? "pill pill-ok" : "pill pill-phase";
+      phaseBadge.textContent = `Phase M2: 物理緩和済み (${formatBackendLabel(result.backend)})`;
+      el("telBuildMs").textContent = `緩和時間: ${(result.elapsedMs / 1000).toFixed(2)} s`;
+      el("telYarnLen").textContent = `実測糸長: ${result.estimatedYarnLengthM.toFixed(2)} m`;
+
+      updateRelaxButton();
+      updateCompareButton();
     } catch (err) {
+      if (mySeq !== runSeq) return;
+      isRelaxing = false;
+      activeAbortController = null;
+      updateRelaxButton();
+      updateCompareButton();
       errorBanner.hidden = false;
       errorBanner.textContent = err instanceof Error ? err.message : String(err);
     }
   };
 
-  yarnSelect.addEventListener("change", rebuildScene);
+  // Yarn & Patch selectors
+  yarnSelect.addEventListener("change", () => void runRelaxation());
   patchSelect.addEventListener("change", () => {
     const rec = patches.find((p) => p.id === patchSelect.value);
     if (rec) {
@@ -201,46 +351,83 @@ function bootstrap(): void {
       activeTop = rec.patch.topEdge;
       syncModeButtons();
     }
-    rebuildScene();
+    void runRelaxation();
   });
 
+  // Solver controls
+  backendSelect.addEventListener("change", () => {
+    activeBackendPref = backendSelect.value as SolverBackendPreference;
+    void runRelaxation({ bypassCache: true });
+  });
+
+  const setQuality = (q: SolverQualityPreset) => {
+    activeQuality = q;
+    syncModeButtons();
+    void runRelaxation();
+  };
+  el("btnQualFast").addEventListener("click", () => setQuality("fast"));
+  el("btnQualStd").addEventListener("click", () => setQuality("standard"));
+  el("btnQualHigh").addEventListener("click", () => setQuality("high"));
+
+  btnRelaxToggle.addEventListener("click", () => {
+    if (isRelaxing) {
+      cancelActiveRelaxation();
+    } else {
+      void runRelaxation({ bypassCache: true });
+    }
+  });
+
+  btnCompareToggle.addEventListener("click", () => {
+    if (!currentBuilt || !currentInitialPositions || !currentRelaxedPositions || !currentPrepared) return;
+    showingInitial = !showingInitial;
+    const pts = showingInitial ? currentInitialPositions : currentRelaxedPositions;
+    currentBuilt.updatePositions(pts);
+    const lenM = computeVisibleYarnLengthM(pts, currentPrepared.resampled.isDummy);
+    el("telYarnLen").textContent = `${showingInitial ? "初期糸長" : "実測糸長"}: ${lenM.toFixed(2)} m`;
+    phaseBadge.textContent = showingInitial
+      ? "Phase M2: 初期トポロジー比較表示"
+      : "Phase M2: 物理緩和済み表示";
+    updateCompareButton();
+  });
+
+  // Knitting mode & edge overrides
   el("btnModeFlat").addEventListener("click", () => {
     activeMode = "flat";
     if (activeTop === "crown_gather") activeTop = "open";
     syncModeButtons();
-    rebuildScene();
+    void runRelaxation();
   });
   el("btnModeCircular").addEventListener("click", () => {
     activeMode = "circular";
     syncModeButtons();
-    rebuildScene();
+    void runRelaxation();
   });
   el("btnBottomOpen").addEventListener("click", () => {
     activeBottom = "open";
     syncModeButtons();
-    rebuildScene();
+    void runRelaxation();
   });
   el("btnBottomCastOn").addEventListener("click", () => {
     activeBottom = "cast_on";
     syncModeButtons();
-    rebuildScene();
+    void runRelaxation();
   });
   el("btnTopOpen").addEventListener("click", () => {
     activeTop = "open";
     syncModeButtons();
-    rebuildScene();
+    void runRelaxation();
   });
   el("btnTopBindOff").addEventListener("click", () => {
     activeTop = "bind_off";
     syncModeButtons();
-    rebuildScene();
+    void runRelaxation();
   });
   el("btnTopCrown").addEventListener("click", () => {
     activeMode = "circular";
     if (activeBottom === "open") activeBottom = "cast_on";
     activeTop = "crown_gather";
     syncModeButtons();
-    rebuildScene();
+    void runRelaxation();
   });
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>("#cameraPresetBar .cam-btn")) {
@@ -265,9 +452,22 @@ function bootstrap(): void {
     toggleBtn.setAttribute("aria-expanded", String(!collapsed));
   });
 
+  // Detect WebGPU support badge
+  void solverManager.detectWebGpu().then((ok) => {
+    const badge = el<HTMLSpanElement>("webgpuBadge");
+    if (ok) {
+      badge.textContent = "WebGPU: 対応";
+      badge.className = "pill pill-ok";
+    } else {
+      badge.textContent = "WebGPU: 非対応 (CPU Worker)";
+      badge.className = "pill pill-warn";
+    }
+  });
+
   syncModeButtons();
-  rebuildScene();
-  void detectWebGpuBadge();
+  updateRelaxButton();
+  updateCompareButton();
+  void runRelaxation();
 }
 
 bootstrap();
