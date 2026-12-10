@@ -45,6 +45,8 @@ class RenderConfig(BaseModel):
     export_glb: bool = True
     render_front: bool = True
     render_angled: bool = True
+    render_back: bool = True
+    render_top: bool = True
     device: Literal["AUTO", "OPTIX", "CUDA", "CPU"] = "AUTO"
     timeout_seconds: int = Field(default=300, ge=10, le=3600)
 
@@ -56,6 +58,8 @@ class RenderOutput(BaseModel):
 
     front_webp: Path | None = None
     angled_webp: Path | None = None
+    back_webp: Path | None = None
+    top_webp: Path | None = None
     glb: Path | None = None
     cycles_backend: str | None = None
     fuzz_applied: bool | None = None
@@ -63,11 +67,15 @@ class RenderOutput(BaseModel):
     halo_compositor_used: bool | None = None
     front_seconds: float | None = None
     angled_seconds: float | None = None
+    back_seconds: float | None = None
+    top_seconds: float | None = None
     glb_seconds: float | None = None
     total_seconds: float
     glb_bytes: int | None = None
     front_bytes: int | None = None
     angled_bytes: int | None = None
+    back_bytes: int | None = None
+    top_bytes: int | None = None
     glb_verts: int | None = None
     glb_polys: int | None = None
     estimated_yarn_length_m: float | None = None
@@ -130,12 +138,18 @@ def render_relaxed_cache(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     file_stem = stem or f"{cache.patch_name or 'patch'}__{yarn.id or 'yarn'}"
+    is_circular = cache.knitting_mode == "circular"
     out_glb = (out_dir / f"{file_stem}.glb") if cfg.export_glb else None
     out_front = (out_dir / f"{file_stem}_front.webp") if cfg.render_front else None
     out_angled = (out_dir / f"{file_stem}_angled.webp") if cfg.render_angled else None
+    out_back = (out_dir / f"{file_stem}_back.webp") if cfg.render_back else None
+    out_top = (out_dir / f"{file_stem}_top.webp") if (cfg.render_top and is_circular) else None
 
-    if not any((out_glb, out_front, out_angled)):
-        raise ValueError("At least one output (export_glb, render_front, or render_angled) needed.")
+    if not any((out_glb, out_front, out_angled, out_back, out_top)):
+        raise ValueError(
+            "At least one output (export_glb, render_front, render_angled, render_back, "
+            "or render_top) is needed."
+        )
 
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="keito_blender_") as tmp:
@@ -163,6 +177,8 @@ def render_relaxed_cache(
             "output_glb": str(out_glb) if out_glb else None,
             "output_front_webp": str(out_front) if out_front else None,
             "output_angled_webp": str(out_angled) if out_angled else None,
+            "output_back_webp": str(out_back) if out_back else None,
+            "output_top_webp": str(out_top) if out_top else None,
             "report_json": str(report_path),
             "render_settings": {
                 "width": cfg.width,
@@ -203,6 +219,7 @@ def render_relaxed_cache(
             "blender",
             f"Rendering {'GLB + ' if out_glb else ''}"
             f"{'Front ' if out_front else ''}{'Angled ' if out_angled else ''}"
+            f"{'Back ' if out_back else ''}{'Top ' if out_top else ''}"
             f"in Headless Blender ({cfg.samples} samples, {cfg.width}px)...",
             progress=0.78,
         )
@@ -239,6 +256,10 @@ def render_relaxed_cache(
         raise BlenderRenderError(f"Expected front WEBP output missing: {out_front}")
     if out_angled and not out_angled.exists():
         raise BlenderRenderError(f"Expected angled WEBP output missing: {out_angled}")
+    if out_back and not out_back.exists():
+        raise BlenderRenderError(f"Expected back WEBP output missing: {out_back}")
+    if out_top and not out_top.exists():
+        raise BlenderRenderError(f"Expected top WEBP output missing: {out_top}")
 
     layer_mode = (
         "2-Layer Halo Compositor (BodyLayer+FuzzLayer)"
@@ -251,7 +272,8 @@ def render_relaxed_cache(
         f"Blender done in {total_sec:.2f}s | backend={report.get('cycles_backend', 'GLB')} | "
         f"mode={layer_mode} | fuzz_curves={report.get('fuzz_count', 0)} | "
         f"glb={report.get('glb_seconds', '-')}s, front={report.get('front_seconds', '-')}s, "
-        f"angled={report.get('angled_seconds', '-')}s",
+        f"angled={report.get('angled_seconds', '-')}s, back={report.get('back_seconds', '-')}s, "
+        f"top={report.get('top_seconds', '-')}s",
         progress=0.98,
         data=report,
     )
@@ -259,6 +281,8 @@ def render_relaxed_cache(
     return RenderOutput(
         front_webp=out_front,
         angled_webp=out_angled,
+        back_webp=out_back,
+        top_webp=out_top,
         glb=out_glb,
         cycles_backend=report.get("cycles_backend"),
         fuzz_applied=report.get("fuzz_applied"),
@@ -266,11 +290,15 @@ def render_relaxed_cache(
         halo_compositor_used=report.get("halo_compositor_used"),
         front_seconds=report.get("front_seconds"),
         angled_seconds=report.get("angled_seconds"),
+        back_seconds=report.get("back_seconds"),
+        top_seconds=report.get("top_seconds"),
         glb_seconds=report.get("glb_seconds"),
         total_seconds=total_sec,
         glb_bytes=report.get("glb_bytes"),
         front_bytes=report.get("front_bytes"),
         angled_bytes=report.get("angled_bytes"),
+        back_bytes=report.get("back_bytes"),
+        top_bytes=report.get("top_bytes"),
         glb_verts=report.get("glb_verts"),
         glb_polys=report.get("glb_polys"),
         estimated_yarn_length_m=(
@@ -376,6 +404,8 @@ def run_batch_comparison(
                 relax_seconds=relax_sec,
                 front_webp=render_out.front_webp,
                 angled_webp=render_out.angled_webp,
+                back_webp=render_out.back_webp,
+                top_webp=render_out.top_webp,
                 glb=render_out.glb,
                 render_seconds=render_out.total_seconds,
                 cycles_backend=render_out.cycles_backend,

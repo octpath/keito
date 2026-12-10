@@ -614,10 +614,12 @@
 
             <!-- View switcher -->
             <div class="viewer-tabs" id="yarnViewerTabs" role="tablist">
-              <button type="button" class="vtab is-active" data-view="split">正面＋斜め（並列）</button>
-              <button type="button" class="vtab" data-view="front">正面画像</button>
-              <button type="button" class="vtab" data-view="angled">斜め画像</button>
-              <button type="button" class="vtab" data-view="glb">3D回転ビュー</button>
+              <button type="button" class="vtab is-active" id="yarnTabSplit" data-view="split">一覧（並列）</button>
+              <button type="button" class="vtab" id="yarnTabFront" data-view="front">表</button>
+              <button type="button" class="vtab" id="yarnTabAngled" data-view="angled">斜め</button>
+              <button type="button" class="vtab" id="yarnTabBack" data-view="back">裏</button>
+              <button type="button" class="vtab" id="yarnTabTop" data-view="top" hidden>真上</button>
+              <button type="button" class="vtab" id="yarnTabGlb" data-view="glb">3D (GLB)</button>
               <span class="viewer-hint-inline">※ 画像クリックで拡大表示</span>
             </div>
 
@@ -634,12 +636,20 @@
 
               <div id="swatchMediaGrid" class="swatch-media-grid is-split" hidden>
                 <figure id="swatchFrontFigure" class="swatch-figure" hidden>
-                  <figcaption class="swatch-figcap">正面（編み図比較）</figcaption>
+                  <figcaption id="swatchFrontCap" class="swatch-figcap">表（編み図比較）</figcaption>
                   <img id="swatchFrontImg" class="swatch-img is-zoomable" alt="正面レンダリング" title="クリックして全画面拡大" hidden />
                 </figure>
                 <figure id="swatchAngledFigure" class="swatch-figure" hidden>
-                  <figcaption class="swatch-figcap">斜め（立体凹凸）</figcaption>
+                  <figcaption id="swatchAngledCap" class="swatch-figcap">斜め（立体凹凸）</figcaption>
                   <img id="swatchAngledImg" class="swatch-img is-zoomable" alt="斜めレンダリング" title="クリックして全画面拡大" hidden />
+                </figure>
+                <figure id="swatchBackFigure" class="swatch-figure" hidden>
+                  <figcaption id="swatchBackCap" class="swatch-figcap">裏（裏面）</figcaption>
+                  <img id="swatchBackImg" class="swatch-img is-zoomable" alt="裏面レンダリング" title="クリックして全画面拡大" hidden />
+                </figure>
+                <figure id="swatchTopFigure" class="swatch-figure" hidden>
+                  <figcaption id="swatchTopCap" class="swatch-figcap">真上（頭頂・上口）</figcaption>
+                  <img id="swatchTopImg" class="swatch-img is-zoomable" alt="真上レンダリング" title="クリックして全画面拡大" hidden />
                 </figure>
               </div>
               <model-viewer
@@ -695,6 +705,7 @@
               <button type="button" id="btnChartDuplicate" class="btn btn-ghost">コピー作成</button>
               <button type="button" id="btnChartDelete" class="btn btn-danger" title="保存済みのマイ編み図ファイルを削除" disabled>編み図を削除</button>
               <button type="button" id="btnChartCsvModal" class="btn btn-ghost">CSV編集・DL</button>
+              <button type="button" id="btnChartExportPdf" class="btn btn-ghost" title="多視点3D画像＋1ページ全体収めベクターJIS編み図のレシピPDFを出力します">📄 レシピPDF出力</button>
               <button type="button" id="btnChartLayoutToggle" class="btn btn-ghost" title="上下フル幅レイアウトと左右分割レイアウトを切り替えます">⇄ 左右分割</button>
             </div>
             <div class="library-meta">
@@ -887,6 +898,9 @@
                 <button type="button" id="btnChartRenderSwatch" class="btn btn-accent">
                   🧶 この編み図を3Dプレビュー
                 </button>
+                <button type="button" id="btnChartViewerExportPdf" class="btn btn-primary" title="多視点3D画像とベクターJIS編み図をまとめたA4レシピPDFを出力します">
+                  📄 レシピPDF出力
+                </button>
               </div>
             </div>
 
@@ -917,10 +931,12 @@
             </div>
 
             <div class="viewer-tabs" id="chartViewerTabs" role="tablist">
-              <button type="button" class="vtab is-active" data-view="split">正面＋斜め（並列）</button>
-              <button type="button" class="vtab" data-view="front">正面（大画面）</button>
-              <button type="button" class="vtab" data-view="angled">斜め（大画面）</button>
-              <button type="button" class="vtab" data-view="glb">3D回転ビュー (.glb)</button>
+              <button type="button" class="vtab is-active" id="chartTabSplit" data-view="split">一覧（並列）</button>
+              <button type="button" class="vtab" id="chartTabFront" data-view="front">表</button>
+              <button type="button" class="vtab" id="chartTabAngled" data-view="angled">斜め</button>
+              <button type="button" class="vtab" id="chartTabBack" data-view="back">裏</button>
+              <button type="button" class="vtab" id="chartTabTop" data-view="top" hidden>真上</button>
+              <button type="button" class="vtab" id="chartTabGlb" data-view="glb">3D (GLB)</button>
               <span class="viewer-hint-inline">※ 画像クリックで全画面拡大</span>
             </div>
 
@@ -935,12 +951,20 @@
 
               <div id="chartMediaGrid" class="swatch-media-grid is-split" hidden>
                 <figure id="chartFrontFigure" class="swatch-figure" hidden>
-                  <figcaption class="swatch-figcap">正面（編み図1対1比較）</figcaption>
+                  <figcaption id="chartFrontCap" class="swatch-figcap">表（編み図1対1比較）</figcaption>
                   <img id="chartFrontImg" class="swatch-img is-zoomable" alt="編み図 正面レンダリング" title="クリックして全画面拡大" hidden />
                 </figure>
                 <figure id="chartAngledFigure" class="swatch-figure" hidden>
-                  <figcaption class="swatch-figcap">斜め見下ろし（立体凹凸）</figcaption>
+                  <figcaption id="chartAngledCap" class="swatch-figcap">斜め見下ろし（立体凹凸）</figcaption>
                   <img id="chartAngledImg" class="swatch-img is-zoomable" alt="編み図 斜めレンダリング" title="クリックして全画面拡大" hidden />
+                </figure>
+                <figure id="chartBackFigure" class="swatch-figure" hidden>
+                  <figcaption id="chartBackCap" class="swatch-figcap">裏（裏面）</figcaption>
+                  <img id="chartBackImg" class="swatch-img is-zoomable" alt="編み図 裏面レンダリング" title="クリックして全画面拡大" hidden />
+                </figure>
+                <figure id="chartTopFigure" class="swatch-figure" hidden>
+                  <figcaption id="chartTopCap" class="swatch-figcap">真上（頭頂・上口）</figcaption>
+                  <img id="chartTopImg" class="swatch-img is-zoomable" alt="編み図 真上レンダリング" title="クリックして全画面拡大" hidden />
                 </figure>
               </div>
               <model-viewer

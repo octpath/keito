@@ -177,6 +177,8 @@ class TestHeadlessBlenderIntegration:
         assert out.glb is not None and out.glb.exists()
         assert out.front_webp is not None and out.front_webp.exists()
         assert out.angled_webp is not None and out.angled_webp.exists()
+        assert out.back_webp is not None and out.back_webp.exists()
+        assert out.top_webp is None
 
         glb_bytes = out.glb.read_bytes()
         assert glb_bytes[:4] == b"glTF"
@@ -184,8 +186,10 @@ class TestHeadlessBlenderIntegration:
 
         front_bytes = out.front_webp.read_bytes()
         angled_bytes = out.angled_webp.read_bytes()
+        back_bytes = out.back_webp.read_bytes()
         assert front_bytes[:4] == b"RIFF" and front_bytes[8:12] == b"WEBP"
         assert angled_bytes[:4] == b"RIFF" and angled_bytes[8:12] == b"WEBP"
+        assert back_bytes[:4] == b"RIFF" and back_bytes[8:12] == b"WEBP"
         assert out.fuzz_applied is True
         assert out.fuzz_count is not None and out.fuzz_count > 0
         # SLUB_YARN has density=0.20 <= 0.25 -> fast single-layer path (no compositor overhead).
@@ -364,3 +368,69 @@ class TestHeadlessBlenderIntegration:
             "baseColorTexture" in m.get("pbrMetallicRoughness", {})
             for m in gltf.get("materials", [])
         )
+
+    def test_circular_multiview_renders_four_views_and_catalog(self, tmp_path: Path) -> None:
+        patch = parse_patch_text(
+            "# knitting_mode: circular\n"
+            "# bottom_edge: cast_on\n"
+            "# top_edge: crown_gather\n"
+            "k2tog, ., k, k, k2tog, ., k, k, k2tog, ., k, k\n"
+            "k, k, k, k, k, k, k, k, k, k, k, k\n"
+            "k, k, k, k, k, k, k, k, k, k, k, k\n"
+            "k, p, k, p, k, p, k, p, k, p, k, p\n",
+            name="mini_beanie",
+        )
+        yarn = load_yarn_file(SOLID_YARN)
+        topo_cfg = TopologyConfig(pad_left=1, pad_right=1, pad_bottom=1, pad_top=1)
+        sol_cfg = SolverConfig(device="auto", iterations=50)
+        _, relax_res = relax_patch(patch, yarn, topology_config=topo_cfg, solver_config=sol_cfg)
+        cache = build_relaxed_cache(patch, yarn, relax_res, topology_config=topo_cfg)
+
+        out = render_relaxed_cache(
+            cache,
+            yarn,
+            tmp_path / "circ_out",
+            config=RenderConfig(
+                width=256,
+                samples=4,
+                texture_resolution=128,
+                enable_fuzz=False,
+                export_glb=False,
+                render_front=True,
+                render_angled=True,
+                render_back=True,
+                render_top=True,
+            ),
+        )
+        for view_path in (out.front_webp, out.angled_webp, out.back_webp, out.top_webp):
+            assert view_path is not None and view_path.exists()
+            raw = view_path.read_bytes()
+            assert raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+
+        from keito.render.catalog import CatalogEntry, write_comparison_catalog
+
+        cat_html = write_comparison_catalog(
+            patch=patch,
+            entries=[
+                CatalogEntry(
+                    yarn=yarn,
+                    cache=cache,
+                    reused_physics_cache=False,
+                    relax_seconds=0.5,
+                    front_webp=out.front_webp,
+                    angled_webp=out.angled_webp,
+                    back_webp=out.back_webp,
+                    top_webp=out.top_webp,
+                    glb=None,
+                    render_seconds=out.total_seconds,
+                    cycles_backend=out.cycles_backend,
+                )
+            ],
+            output_path=tmp_path / "circ_catalog.html",
+        )
+        text = cat_html.read_text(encoding="utf-8")
+        assert "_front.webp" in text
+        assert "_angled.webp" in text
+        assert "_back.webp" in text
+        assert "_top.webp" in text
+        assert "Top / Crown" in text

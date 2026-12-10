@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import mimetypes
+import re
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import torch
 from fastapi import FastAPI, HTTPException, Query, Response
@@ -23,8 +25,10 @@ from keito.render.blender_runner import BlenderRenderError, resolve_blender_exec
 from keito.services import (
     FastStrandPreviewService,
     PatchLibraryService,
+    RecipePdfConfig,
     SwatchPreviewService,
     YarnLibraryService,
+    generate_recipe_pdf,
     patch_content_hash,
     plan_gradient_cycle_swatch,
 )
@@ -93,7 +97,26 @@ class SwatchPreviewRequest(BaseModel):
     width: int = Field(default=768, ge=256, le=2048)
     iterations: int = Field(default=450, ge=50, le=1500)
     render_angled: bool = True
+    render_back: bool = True
+    render_top: bool = True
     export_glb: bool = True
+
+
+class RecipePdfRequest(BaseModel):
+    patch_id: str | None = None
+    patch_grid: list[list[str]] | None = None
+    patch_csv: str | None = None
+    patch_name: str | None = None
+    knitting_mode: KnittingMode | None = None
+    bottom_edge: BottomEdgeMode | None = None
+    top_edge: TopEdgeMode | None = None
+    crown_gather: bool | None = None
+    yarn: dict[str, Any]
+    samples: int = Field(default=48, ge=8, le=256)
+    width: int = Field(default=768, ge=256, le=2048)
+    iterations: int = Field(default=450, ge=50, le=1500)
+    blank_k: bool = False
+    page2_orientation: Literal["auto", "portrait", "landscape"] = "auto"
 
 
 class GradientCyclePreviewRequest(BaseModel):
@@ -103,6 +126,8 @@ class GradientCyclePreviewRequest(BaseModel):
     width: int = Field(default=768, ge=256, le=2048)
     iterations: int = Field(default=450, ge=50, le=1500)
     render_angled: bool = True
+    render_back: bool = True
+    render_top: bool = False
     export_glb: bool = True
 
 
@@ -410,6 +435,8 @@ def create_app(
                 width=req.width,
                 iterations=req.iterations,
                 render_angled=req.render_angled,
+                render_back=req.render_back,
+                render_top=req.render_top,
                 export_glb=req.export_glb,
             )
             return {
@@ -438,6 +465,8 @@ def create_app(
             width=req.width,
             iterations=req.iterations,
             render_angled=req.render_angled,
+            render_back=req.render_back,
+            render_top=req.render_top,
             export_glb=req.export_glb,
         )
         return {
@@ -471,6 +500,8 @@ def create_app(
             width=req.width,
             iterations=req.iterations,
             render_angled=req.render_angled,
+            render_back=req.render_back,
+            render_top=req.render_top,
             export_glb=req.export_glb,
             gradient_plan=plan,
         )
@@ -482,6 +513,88 @@ def create_app(
             "patch_content_hash": patch_content_hash(patch_obj),
             "plan": plan.model_dump(mode="json"),
         }
+
+    # ------------------------------------------------------------------ #
+    # Tablet-Friendly Knitting Recipe PDF Export                         #
+    # ------------------------------------------------------------------ #
+    @app.post("/api/export/recipe-pdf")
+    async def export_recipe_pdf(req: RecipePdfRequest) -> Response:
+        try:
+            yarn = YarnConfig.model_validate(req.yarn)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        if req.patch_grid is not None or req.patch_csv is not None:
+            try:
+                patch_obj, _, _, _ = patches.validate_patch(
+                    grid=req.patch_grid,
+                    csv_text=req.patch_csv,
+                    name=req.patch_name or req.patch_id or "KEITO 編み物レシピ",
+                    knitting_mode=req.knitting_mode,
+                    crown_gather=req.crown_gather,
+                    bottom_edge=req.bottom_edge,
+                    top_edge=req.top_edge,
+                )
+            except PatchParseError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        elif req.patch_id:
+            try:
+                patch_obj = swatches.load_patch(req.patch_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            if req.patch_name:
+                patch_obj = patch_obj.model_copy(update={"name": req.patch_name})
+        else:
+            raise HTTPException(
+                status_code=422,
+                detail="Specify either 'patch_id' or 'patch_grid'/'patch_csv'.",
+            )
+
+        def _build_pdf() -> bytes:
+            swatch_res = swatches.render_patch_swatch(
+                patch_obj,
+                yarn,
+                patch_label=patch_obj.name or req.patch_id or "recipe",
+                samples=req.samples,
+                width=req.width,
+                iterations=req.iterations,
+                render_angled=True,
+                render_back=True,
+                render_top=True,
+                export_glb=True,
+                reuse_existing_renders=True,
+            )
+            pdf_cfg = RecipePdfConfig(
+                blank_k=req.blank_k,
+                page2_orientation=req.page2_orientation,
+            )
+            return generate_recipe_pdf(
+                patch_obj,
+                yarn,
+                swatch_result=swatch_res,
+                config=pdf_cfg,
+            )
+
+        try:
+            pdf_bytes = await asyncio.to_thread(_build_pdf)
+        except (BlenderRenderError, FileNotFoundError, ValueError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        raw_stem = (patch_obj.name or req.patch_id or "keito_recipe").strip()
+        safe_utf8 = re.sub(r'[\\/:*?"<>|]+', "_", raw_stem) or "keito_recipe"
+        ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", safe_utf8).strip("_") or "keito_recipe"
+        disp = (
+            f'attachment; filename="{ascii_stem}_recipe.pdf"; '
+            f"filename*=UTF-8''{quote(safe_utf8 + '_recipe.pdf')}"
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": disp,
+                "Cache-Control": "no-store",
+            },
+        )
 
     @app.get("/api/jobs/{job_id}")
     async def get_job(job_id: str) -> dict[str, Any]:

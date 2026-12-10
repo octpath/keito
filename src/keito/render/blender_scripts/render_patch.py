@@ -790,6 +790,7 @@ def _build_stray_fiber_curves(
     *,
     is_circular: bool = False,
     vis_arc_mm: np.ndarray | None = None,
+    include_back_side: bool = False,
 ) -> tuple[bpy.types.Object | None, int]:
     """Generate fine, tangent-aligned wool stray fibers along exposed outer yarn surfaces.
 
@@ -829,16 +830,26 @@ def _build_stray_fiber_curves(
     if active_idx.size < 4:
         return None, 0
 
-    # Restrict emission to exposed front crests (rejecting recessed rib valleys & purl troughs).
+    # Restrict emission to exposed outer crests (rejecting recessed rib valleys & purl troughs).
+    # When flat back-view rendering is active, emit on both front (+Z) and back (-Z) exposed crests.
     active_z = points_m[active_idx, 2]
     z_lo = float(np.percentile(active_z, 15))
     z_hi = float(np.percentile(active_z, 95))
     z_span = max(z_hi - z_lo, 1e-5)
-    exposed_idx = active_idx[(active_z - z_lo) / z_span >= 0.35]
+    z_norm = (active_z - z_lo) / z_span
+    if is_circular:
+        exposed_idx = active_idx
+    elif include_back_side:
+        exposed_idx = active_idx[(z_norm >= 0.35) | (z_norm <= 0.65)]
+    else:
+        exposed_idx = active_idx[z_norm >= 0.35]
     if exposed_idx.size < 4:
         exposed_idx = active_idx
 
+    y_mid_circ = float(0.5 * (np.min(points_m[active_idx, 1]) + np.max(points_m[active_idx, 1])))
     area_factor = float(np.clip(core_area_m2 / 0.0035, 0.5, 2.5))
+    if include_back_side and not is_circular:
+        area_factor *= 1.35
     target_count = int(round((280 + 2600 * density + 18000 * (high_fuzz**1.5)) * area_factor))
 
     rng = np.random.default_rng(
@@ -889,13 +900,20 @@ def _build_stray_fiber_curves(
 
         # Filter 1: exposed outer / silhouette faces + outer bend curvature.
         if is_circular:
+            # Include both radial cylinder wall AND upper dome (+Y) normal for beanie crown top.
+            dy_top = np.maximum(0.0, points_m[cand_idx, 1] - y_mid_circ)
             radial_out = np.stack(
-                [points_m[cand_idx, 0], np.zeros(batch_size), points_m[cand_idx, 2]],
+                [points_m[cand_idx, 0], 0.65 * dy_top, points_m[cand_idx, 2]],
                 axis=-1,
             )
             radial_out /= np.maximum(np.linalg.norm(radial_out, axis=1, keepdims=True), 1e-12)
             outward_dot = np.einsum("ij,ij->i", r_v, radial_out)
             keep = (outward_dot >= -0.05) & (np.einsum("ij,ij->i", r_v, curv[cand_idx]) <= 0.22)
+        elif include_back_side:
+            cz_norm = (points_m[cand_idx, 2] - z_lo) / z_span
+            front_ok = (cz_norm >= 0.35) & (r_v[:, 2] >= -0.05)
+            back_ok = (cz_norm <= 0.35) & (r_v[:, 2] <= 0.05)
+            keep = (front_ok | back_ok) & (np.einsum("ij,ij->i", r_v, curv[cand_idx]) <= 0.22)
         else:
             keep = (r_v[:, 2] >= -0.05) & (np.einsum("ij,ij->i", r_v, curv[cand_idx]) <= 0.22)
         if not np.any(keep):
@@ -920,7 +938,11 @@ def _build_stray_fiber_curves(
         lift = rng.uniform(lift_min, lift_max, size=(m, 1))
         dir_v = np.cos(lift) * (dir_sign * h_v) + np.sin(lift) * r_v
         if z_escape_bias > 0.0:
-            dir_v[:, 2] += z_escape_bias
+            if is_circular:
+                dir_v += z_escape_bias * r_v
+            else:
+                z_side = np.where(r_v[:, 2] >= 0.0, 1.0, -1.0)
+                dir_v[:, 2] += z_escape_bias * z_side
         dir_v /= np.maximum(np.linalg.norm(dir_v, axis=1, keepdims=True), 1e-12)
 
         p0 = points_m[cand_idx] + (0.95 * rad_i[:, None]) * r_v
@@ -928,13 +950,20 @@ def _build_stray_fiber_curves(
         bend_r = rng.uniform(-0.05, 0.20 + 0.12 * high_fuzz, size=(m, 1))
         bend_c = rng.uniform(-0.18, 0.18, size=(m, 1))
         bend_v = bend_r * r_v + bend_c * c_v
-        if z_escape_bias > 0.0:
-            bend_v[:, 2] += 0.10 * high_fuzz
+        if z_escape_bias > 0.0 and not is_circular:
+            z_side = np.where(r_v[:, 2] >= 0.0, 1.0, -1.0)
+            bend_v[:, 2] += 0.10 * high_fuzz * z_side
 
         p_tip = p0 + fib_len * dir_v + fib_len * bend_v
 
         # Filter 2: forbid fibers from dipping downward into valleys below their emission root.
-        no_dip = p_tip[:, 2] >= (p0[:, 2] - 0.12 * avg_rad)
+        if is_circular:
+            no_dip = np.einsum("ij,ij->i", p_tip - p0, r_v) >= (-0.12 * avg_rad)
+        elif include_back_side:
+            z_side = np.where(r_v[:, 2] >= 0.0, 1.0, -1.0)
+            no_dip = (p_tip[:, 2] - p0[:, 2]) * z_side >= (-0.12 * avg_rad)
+        else:
+            no_dip = p_tip[:, 2] >= (p0[:, 2] - 0.12 * avg_rad)
         if not np.any(no_dip):
             continue
 
@@ -1330,6 +1359,41 @@ def _setup_halo_view_layers_and_compositor(
     nt.links.new(over_final.outputs["Image"], comp_out.inputs["Image"])
 
 
+def _orient_studio_rig_for_view(
+    backdrop_obj: bpy.types.Object,
+    light_objs: list[bpy.types.Object],
+    core_center: Vector,
+    diag: float,
+    *,
+    view_fwd: Vector,
+    view_up: Vector,
+    backdrop_dist: float,
+) -> None:
+    """Re-orient studio 3-point lighting and matte backdrop for any viewing hemisphere.
+
+    Ensures back (-Z) and top (+Y) views receive identical 42-deg oblique relief lighting
+    instead of dark backlit silhouettes, and moves the backdrop cleanly behind the subject.
+    """
+    fwd = view_fwd.normalized()
+    up = (view_up - fwd * view_up.dot(fwd)).normalized()
+    right = up.cross(fwd).normalized()
+
+    # Backdrop plane lies perpendicular to `fwd`, positioned behind `core_center`.
+    backdrop_obj.location = core_center - fwd * backdrop_dist
+    backdrop_obj.rotation_euler = Matrix((right, up, fwd)).transposed().to_euler()
+
+    # Reposition Key, Rim, and Fill lights in the camera's local (right, up, fwd) basis.
+    light_offsets = {
+        "Key_Light": (-0.90, +0.78, +0.95),
+        "Rim_Light": (+1.05, +0.62, +0.22),
+        "Fill_Light": (+0.75, -0.80, +0.95),
+    }
+    for lobj in light_objs:
+        ox, oy, oz = light_offsets.get(lobj.name, (0.0, 0.5, 1.0))
+        lobj.location = core_center + (right * ox + up * oy + fwd * oz) * diag
+        _point_object_at(lobj, core_center)
+
+
 def _render_views(
     scene: bpy.types.Scene,
     core_center: Vector,
@@ -1337,10 +1401,17 @@ def _render_views(
     core_h: float,
     *,
     core_d: float = 0.0,
+    z_min_all: float = -0.01,
+    z_max_all: float = 0.01,
+    y_min_all: float = -0.01,
+    backdrop_obj: bpy.types.Object,
+    light_objs: list[bpy.types.Object],
     is_circular: bool = False,
     has_finished_edges: bool = False,
     output_front: str | None,
     output_angled: str | None,
+    output_back: str | None = None,
+    output_top: str | None = None,
     render_width: int,
     margin_ratio: float,
     pitch_x_m: float | None = None,
@@ -1348,6 +1419,7 @@ def _render_views(
 ) -> dict[str, float]:
     timings: dict[str, float] = {}
     diag = max(math.sqrt(core_w * core_w + core_h * core_h + core_d * core_d), 0.02)
+    rig_diag = max(math.hypot(core_w, core_h), 0.02)
 
     if is_circular:
         # 3D cylinder / beanie framing: generous breathing margin so full silhouette & crown fit!
@@ -1373,7 +1445,29 @@ def _render_views(
     res_x = int(render_width)
     res_y = max(128, int(round(res_x * min(max(aspect, 0.45), 1.45))) // 2 * 2)
 
+    front_backdrop_dist = (
+        abs(z_min_all) + 0.65 * rig_diag if is_circular else abs(z_min_all) + 0.004
+    )
+    back_backdrop_dist = abs(z_max_all) + 0.65 * rig_diag if is_circular else abs(z_max_all) + 0.004
+    top_backdrop_dist = abs(y_min_all) + 0.65 * rig_diag
+
+    def _compute_front_persp_dist() -> float:
+        half_hfov = math.atan(18.0 / 65.0)
+        half_vfov = math.atan((18.0 * (res_y / res_x)) / 65.0)
+        dist_w = (0.5 * view_w) / math.tan(half_hfov) + 0.5 * core_d
+        dist_h = (0.5 * view_h) / math.tan(half_vfov) + 0.5 * core_d
+        return max(dist_w, dist_h) * 1.06
+
     if output_front:
+        _orient_studio_rig_for_view(
+            backdrop_obj,
+            light_objs,
+            core_center,
+            rig_diag,
+            view_fwd=Vector((0.0, 0.0, 1.0)),
+            view_up=Vector((0.0, 1.0, 0.0)),
+            backdrop_dist=front_backdrop_dist,
+        )
         cam_data = bpy.data.cameras.new("Cam_Front_Ortho")
         if is_circular:
             cam_data.type = "PERSP"
@@ -1382,11 +1476,7 @@ def _render_views(
             cam_data.sensor_fit = "HORIZONTAL"
             cam_data.clip_start = 0.001
             cam_data.clip_end = 10.0
-            half_hfov = math.atan(18.0 / 65.0)
-            half_vfov = math.atan((18.0 * (res_y / res_x)) / 65.0)
-            dist_w = (0.5 * view_w) / math.tan(half_hfov) + 0.5 * core_d
-            dist_h = (0.5 * view_h) / math.tan(half_vfov) + 0.5 * core_d
-            front_dist = max(dist_w, dist_h) * 1.06
+            front_dist = _compute_front_persp_dist()
             cam_loc = Vector((core_center.x, core_center.y, core_center.z + front_dist))
         else:
             cam_data.type = "ORTHO"
@@ -1416,6 +1506,15 @@ def _render_views(
         timings["front_seconds"] = round(time.perf_counter() - t0, 3)
 
     if output_angled:
+        _orient_studio_rig_for_view(
+            backdrop_obj,
+            light_objs,
+            core_center,
+            rig_diag,
+            view_fwd=Vector((0.0, 0.0, 1.0)),
+            view_up=Vector((0.0, 1.0, 0.0)),
+            backdrop_dist=front_backdrop_dist,
+        )
         cam_data = bpy.data.cameras.new("Cam_Angled_Persp")
         cam_data.type = "PERSP"
         cam_data.lens = 55.0
@@ -1456,6 +1555,91 @@ def _render_views(
         t0 = time.perf_counter()
         bpy.ops.render.render(write_still=True)
         timings["angled_seconds"] = round(time.perf_counter() - t0, 3)
+
+    if output_back:
+        _orient_studio_rig_for_view(
+            backdrop_obj,
+            light_objs,
+            core_center,
+            rig_diag,
+            view_fwd=Vector((0.0, 0.0, -1.0)),
+            view_up=Vector((0.0, 1.0, 0.0)),
+            backdrop_dist=back_backdrop_dist,
+        )
+        cam_data = bpy.data.cameras.new("Cam_Back_View")
+        if is_circular:
+            cam_data.type = "PERSP"
+            cam_data.lens = 65.0
+            cam_data.sensor_width = 36.0
+            cam_data.sensor_fit = "HORIZONTAL"
+            cam_data.clip_start = 0.001
+            cam_data.clip_end = 10.0
+            back_dist = _compute_front_persp_dist()
+            cam_loc = Vector((core_center.x, core_center.y, core_center.z - back_dist))
+        else:
+            cam_data.type = "ORTHO"
+            cam_data.sensor_fit = "HORIZONTAL"
+            cam_data.ortho_scale = view_w
+            cam_data.clip_start = 0.001
+            cam_data.clip_end = 10.0
+            cam_loc = Vector((core_center.x, core_center.y, core_center.z - 1.5 * diag))
+
+        cam_obj = bpy.data.objects.new("Cam_Back_View", cam_data)
+        cam_obj.location = cam_loc
+        scene.collection.objects.link(cam_obj)
+        # World +Y up looking from -Z toward +Z mirrors horizontal left<->right identically to
+        # flipping a real physical knitted swatch over in your hands.
+        _point_object_at(cam_obj, core_center, world_up=Vector((0.0, 1.0, 0.0)))
+
+        scene.camera = cam_obj
+        scene.render.resolution_x = res_x
+        scene.render.resolution_y = res_y
+        scene.render.resolution_percentage = 100
+        scene.render.filepath = str(Path(output_back).resolve())
+
+        t0 = time.perf_counter()
+        bpy.ops.render.render(write_still=True)
+        timings["back_seconds"] = round(time.perf_counter() - t0, 3)
+
+    if output_top and is_circular:
+        # Look straight down from +Y onto the hat crown / circular top ring, with -Z at top
+        # of frame (so front +Z sits at bottom and right/left match front perspective).
+        _orient_studio_rig_for_view(
+            backdrop_obj,
+            light_objs,
+            core_center,
+            rig_diag,
+            view_fwd=Vector((0.0, 1.0, 0.0)),
+            view_up=Vector((0.0, 0.0, -1.0)),
+            backdrop_dist=top_backdrop_dist,
+        )
+        cam_data = bpy.data.cameras.new("Cam_Top_Crown")
+        cam_data.type = "PERSP"
+        cam_data.lens = 65.0
+        cam_data.sensor_width = 36.0
+        cam_data.sensor_fit = "HORIZONTAL"
+        cam_data.clip_start = 0.001
+        cam_data.clip_end = 10.0
+
+        top_span = max(core_w, core_d, 0.02)
+        top_view = top_span * 1.28
+        half_fov = math.atan(18.0 / 65.0)
+        top_dist = ((0.5 * top_view) / math.tan(half_fov) + 0.5 * core_h) * 1.06
+
+        cam_obj = bpy.data.objects.new("Cam_Top_Crown", cam_data)
+        cam_obj.location = Vector((core_center.x, core_center.y + top_dist, core_center.z))
+        scene.collection.objects.link(cam_obj)
+        _point_object_at(cam_obj, core_center, world_up=Vector((0.0, 0.0, -1.0)))
+
+        scene.camera = cam_obj
+        scene.render.resolution_x = res_x
+        scene.render.resolution_y = res_x
+        scene.render.resolution_percentage = 100
+        scene.render.filepath = str(Path(output_top).resolve())
+
+        t0 = time.perf_counter()
+        bpy.ops.render.render(write_still=True)
+        timings["top_seconds"] = round(time.perf_counter() - t0, 3)
 
     return timings
 
@@ -1528,7 +1712,10 @@ def run_from_manifest(manifest_path: Path) -> None:
     top_edge = str(cache.get("top_edge", "open"))
     has_finished_edges = (not is_circular) and (bottom_edge != "open" or top_edge != "open")
     core_center = Vector((0.0, 0.0, 0.0))
-    z_min_all = float(np.min(points_m[:, 2])) - float(np.max(radii_m))
+    max_rad = float(np.max(radii_m))
+    z_min_all = float(np.min(points_m[:, 2])) - max_rad
+    z_max_all = float(np.max(points_m[:, 2])) + max_rad
+    y_min_all = float(np.min(points_m[:, 1])) - max_rad
 
     yarn_dict = cache["yarn"]
     twist_pitch_mm = float(yarn_dict.get("surface", {}).get("twist", {}).get("pitch_mm", 8.0))
@@ -1592,7 +1779,9 @@ def run_from_manifest(manifest_path: Path) -> None:
     # 2. High-detail Cycles .webp renders (full continuous yarn + hair fuzz + studio lighting).
     output_front = manifest.get("output_front_webp")
     output_angled = manifest.get("output_angled_webp")
-    if output_front or output_angled:
+    output_back = manifest.get("output_back_webp")
+    output_top = manifest.get("output_top_webp") if is_circular else None
+    if any((output_front, output_angled, output_back, output_top)):
         chosen_backend = _configure_cycles(scene, settings)
         result_report["cycles_backend"] = chosen_backend
 
@@ -1629,6 +1818,7 @@ def run_from_manifest(manifest_path: Path) -> None:
                 fuzz_area,
                 is_circular=is_circular,
                 vis_arc_mm=vis_arc_mm,
+                include_back_side=bool(output_back),
             )
             result_report["fuzz_applied"] = fuzz_obj is not None
             result_report["fuzz_count"] = fuzz_count
@@ -1665,10 +1855,17 @@ def run_from_manifest(manifest_path: Path) -> None:
             core_w,
             core_h,
             core_d=core_d,
+            z_min_all=z_min_all,
+            z_max_all=z_max_all,
+            y_min_all=y_min_all,
+            backdrop_obj=backdrop_obj,
+            light_objs=light_objs,
             is_circular=is_circular,
             has_finished_edges=has_finished_edges,
             output_front=output_front,
             output_angled=output_angled,
+            output_back=output_back,
+            output_top=output_top,
             render_width=int(settings.get("width", 1024)),
             margin_ratio=float(settings.get("margin_ratio", 0.06)),
             pitch_x_m=pitch_x_m,
@@ -1680,6 +1877,10 @@ def run_from_manifest(manifest_path: Path) -> None:
             result_report["front_bytes"] = Path(output_front).stat().st_size
         if output_angled and Path(output_angled).exists():
             result_report["angled_bytes"] = Path(output_angled).stat().st_size
+        if output_back and Path(output_back).exists():
+            result_report["back_bytes"] = Path(output_back).stat().st_size
+        if output_top and Path(output_top).exists():
+            result_report["top_bytes"] = Path(output_top).stat().st_size
 
     report_path = manifest.get("report_json")
     if report_path:

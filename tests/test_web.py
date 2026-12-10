@@ -56,7 +56,12 @@ def test_static_ui_and_health(tmp_path: Path) -> None:
     assert 'id="strandPreviewImg" alt="1本糸リアルタイムプレビュー" hidden' in res.text
     assert 'id="swatchFrontImg"' in res.text and 'alt="正面レンダリング"' in res.text
     assert 'id="swatchAngledImg"' in res.text and 'alt="斜めレンダリング"' in res.text
+    assert 'id="swatchBackImg"' in res.text and 'id="swatchTopImg"' in res.text
     assert 'id="chartFrontImg"' in res.text and 'id="chartAngledImg"' in res.text
+    assert 'id="chartBackImg"' in res.text and 'id="chartTopImg"' in res.text
+    assert 'id="btnChartExportPdf"' in res.text and 'id="btnChartViewerExportPdf"' in res.text
+    assert 'id="yarnTabBack"' in res.text and 'id="yarnTabTop"' in res.text
+    assert 'id="chartTabBack"' in res.text and 'id="chartTabTop"' in res.text
     assert 'id="imageLightboxModal"' in res.text
 
     css_res = client.get("/static/style.css")
@@ -1011,3 +1016,85 @@ def test_gradient_cycle_preview_api_and_job_completion(
     assert snap["status"] == "done"
     assert snap["result"]["estimated_yarn_length_m"] == pytest.approx(18.8)
     assert snap["result"]["gradient_plan"]["scale_denominator"] == 20
+
+
+def test_recipe_pdf_export_api_and_multiview_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify `/api/export/recipe-pdf` returns valid 2-page PDF and reuses existing renders."""
+    from PIL import Image
+
+    render_calls = 0
+
+    def _fake_render_relaxed_cache(cache, yarn, out_dir, *, stem, config=None, on_progress=None):
+        nonlocal render_calls
+        render_calls += 1
+        out_path = Path(out_dir)
+        out_path.mkdir(parents=True, exist_ok=True)
+        front = out_path / f"{stem}_front.webp"
+        angled = out_path / f"{stem}_angled.webp"
+        back = out_path / f"{stem}_back.webp"
+        top = out_path / f"{stem}_top.webp" if cache.knitting_mode == "circular" else None
+        glb = out_path / f"{stem}.glb"
+        for p, col in (
+            (front, (215, 195, 175)),
+            (angled, (195, 180, 165)),
+            (back, (185, 170, 155)),
+        ):
+            Image.new("RGB", (128, 96), col).save(p, format="WEBP")
+        if top is not None:
+            Image.new("RGB", (128, 128), (170, 185, 195)).save(top, format="WEBP")
+        glb.write_bytes(b"glTFmock")
+        return RenderOutput(
+            front_webp=front,
+            angled_webp=angled,
+            back_webp=back,
+            top_webp=top,
+            glb=glb,
+            cycles_backend="MOCK_OPTIX",
+            total_seconds=0.02,
+            front_bytes=front.stat().st_size,
+            angled_bytes=angled.stat().st_size,
+            back_bytes=back.stat().st_size,
+            top_bytes=top.stat().st_size if top else None,
+            glb_bytes=glb.stat().st_size,
+            fuzz_applied=False,
+            estimated_yarn_length_m=cache.estimated_yarn_length_m,
+        )
+
+    monkeypatch.setattr(swatch_service, "render_relaxed_cache", _fake_render_relaxed_cache)
+
+    client = _make_client(tmp_path)
+    solid_cfg = client.get("/api/yarns/wool_solid_aran").json()["config"]
+    payload = {
+        "patch_grid": [
+            ["k", "p", "k", "p", "k", "p"],
+            ["p", "k", "p", "k", "p", "k"],
+            ["k", "p", "k", "p", "k", "p"],
+            ["p", "k", "p", "k", "p", "k"],
+        ],
+        "patch_name": "かのこ模様スウォッチ",
+        "knitting_mode": "flat",
+        "bottom_edge": "cast_on",
+        "top_edge": "bind_off",
+        "yarn": solid_cfg,
+        "samples": 16,
+        "width": 256,
+        "iterations": 50,
+        "blank_k": False,
+    }
+
+    # 1st call renders multi-view + builds 2-page PDF
+    res1 = client.post("/api/export/recipe-pdf", json=payload)
+    assert res1.status_code == 200
+    assert res1.headers["content-type"] == "application/pdf"
+    assert "filename*=UTF-8''" in res1.headers["content-disposition"]
+    assert res1.content.startswith(b"%PDF-")
+    assert len(re.findall(rb"/Type\s*/Page\b(?!s)", res1.content)) == 2
+    assert render_calls == 1
+
+    # 2nd call with identical chart + yarn + quality reuses on-disk renders (0 extra Blender runs!)
+    res2 = client.post("/api/export/recipe-pdf", json=payload)
+    assert res2.status_code == 200
+    assert res2.content.startswith(b"%PDF-")
+    assert render_calls == 1

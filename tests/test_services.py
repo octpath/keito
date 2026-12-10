@@ -17,24 +17,30 @@ from keito.services import (
     MAX_CHART_COLS,
     FastStrandPreviewService,
     PatchLibraryService,
+    RecipeImages,
+    RecipePdfConfig,
     SwatchPreviewService,
     YarnLibraryService,
     auto_align_no_stitch_grid,
+    collect_used_legend_entries,
     delete_column_safe,
     delete_columns_safe,
     duplicate_columns_left_safe,
     export_yarn_yaml,
     extract_columns_safe,
+    generate_recipe_pdf,
     grid_to_csv,
     insert_column_safe,
     insert_row_inheriting_no_stitch,
     parse_grid_or_csv,
     paste_columns_left_safe,
     patch_service,
+    pdf_service,
     plan_gradient_cycle_swatch,
     resize_grid_inheriting_no_stitch,
     strand_preview,
     swatch_service,
+    write_recipe_pdf,
     yarn_service,
 )
 
@@ -46,7 +52,7 @@ EXAMPLES_PATCHES = REPO_ROOT / "examples" / "patches"
 def test_services_have_zero_web_framework_dependencies() -> None:
     """Ensure the service layer stays 100% UI/HTTP-framework agnostic."""
     forbidden = {"fastapi", "starlette", "uvicorn", "flask", "streamlit"}
-    for mod in (yarn_service, patch_service, strand_preview, swatch_service):
+    for mod in (yarn_service, patch_service, strand_preview, swatch_service, pdf_service):
         source = inspect.getsource(mod)
         tree = ast.parse(source)
         imported: set[str] = set()
@@ -838,3 +844,237 @@ def test_gradient_condensed_strand_preview_and_one_cycle_stockinette_planner() -
     # 5. Non-gradient yarn rejected cleanly
     with pytest.raises(ValueError, match="gradient"):
         plan_gradient_cycle_swatch(solid, scale_mode="auto")
+
+
+def _make_dummy_webp(
+    path: Path, color: tuple[int, int, int], size: tuple[int, int] = (160, 120)
+) -> Path:
+    from PIL import Image
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    im = Image.new("RGB", size, color)
+    im.save(path, format="WEBP")
+    return path
+
+
+def _count_pdf_pages(pdf_bytes: bytes) -> int:
+    import re
+
+    # ReportLab emits `/Type /Page\n` (distinct from `/Type /Pages`)
+    return len(re.findall(rb"/Type\s*/Page\b(?!s)", pdf_bytes))
+
+
+def test_recipe_pdf_service_flat_circular_large_and_all_jis_symbols(tmp_path: Path) -> None:
+    """Verify pure-vector 2-page Recipe PDF on flat, circular, 64x50, and all JIS symbols."""
+    from keito.parsers import parse_patch_file, parse_patch_text
+
+    solid_yarn = load_yarn_file(EXAMPLES_YARNS / "wool_solid_aran.yaml")
+    grad_yarn = load_yarn_file(EXAMPLES_YARNS / "variegated_autumn_dk.yaml")
+    tweed_yarn = load_yarn_file(EXAMPLES_YARNS / "donegal_tweed_slub.yaml")
+
+    imgs = RecipeImages(
+        front=_make_dummy_webp(tmp_path / "f.webp", (210, 195, 175)),
+        angled=_make_dummy_webp(tmp_path / "a.webp", (190, 180, 165)),
+        back=_make_dummy_webp(tmp_path / "b.webp", (180, 170, 160)),
+        top=_make_dummy_webp(tmp_path / "t.webp", (175, 185, 195), size=(160, 160)),
+    )
+
+    # 1. Flat cable + bobble patch
+    aran = parse_patch_file(EXAMPLES_PATCHES / "aran_diamond_15x12.csv")
+    pdf_flat = generate_recipe_pdf(
+        aran,
+        solid_yarn,
+        images=imgs,
+        estimated_yarn_length_m=4.28,
+        relaxed_width_mm=83.1,
+    )
+    assert pdf_flat.startswith(b"%PDF-")
+    assert _count_pdf_pages(pdf_flat) == 2
+    aran_legend = {e.key for e in collect_used_legend_entries(aran)}
+    assert {"k", "p", "mb", "CL(kk/p)", "CR(p/kk)"} <= aran_legend
+
+    # 2. Circular hat with shaping & Oklab gradient yarn
+    hat = parse_patch_file(EXAMPLES_PATCHES / "beanie_rib_crown_hat.csv")
+    pdf_hat_path = write_recipe_pdf(
+        tmp_path / "hat_recipe.pdf",
+        hat,
+        grad_yarn,
+        images=imgs,
+        estimated_yarn_length_m=24.9,
+    )
+    pdf_hat = pdf_hat_path.read_bytes()
+    assert pdf_hat.startswith(b"%PDF-")
+    assert _count_pdf_pages(pdf_hat) == 2
+
+    # 3. Large 64x50 chart fits cleanly on 1 chart page (2 pages total, never split)
+    large_rows = "\n".join([", ".join(["k", "p"] * 32) for _ in range(50)])
+    large_patch = parse_patch_text(large_rows, name="大判チェック 64x50")
+    pdf_large = generate_recipe_pdf(large_patch, tweed_yarn, images=imgs)
+    assert pdf_large.startswith(b"%PDF-")
+    assert _count_pdf_pages(pdf_large) == 2
+
+    # 4. Balanced 24-col chart containing every JIS symbol (basic, 10 decreases,
+    #    6 zero-to-one increases, 5 multi-col increases, `.`, 2-bundle & 3-bundle cables)
+    row1 = ["k"] * 24  # produce 24
+    # Row 2: 4x(2->1) + 2x(3->1) = consume 14/prod 6 + 10 k + 8 `.` => consume 24, prod 16
+    row2 = ["k2tog", "skp", "p2tog", "ssp", "cdd", "k3tog"] + ["k"] * 10 + ["."] * 8
+    # Row 3: 4x(3->1) + 4 k + 6x(0->1) + 10 `.` => consume 16, prod 14
+    row3 = [
+        "sk2p",
+        "p3tog_c",
+        "p3tog",
+        "sssp",
+        "k",
+        "k",
+        "k",
+        "k",
+        "yo",
+        "m1r",
+        "m1l",
+        "m1rp",
+        "m1lp",
+        "m1_loop",
+    ] + ["."] * 10
+    # Row 4: 4x(1->2) + 1x(1->3) [consume 5, prod 11] + 9 k + 4 `.` => consume 14, prod 20
+    row4 = (
+        [
+            "inc_r",
+            "_",
+            "inc_l",
+            "_",
+            "pinc_r",
+            "_",
+            "pinc_l",
+            "_",
+            "inc3",
+            "_",
+            "_",
+        ]
+        + ["k"] * 9
+        + ["."] * 4
+    )
+    # Row 5: basic + 2-bundle + 3-bundle cables (consume 20, prod 20) + 4 `.`
+    row5 = [
+        "k",
+        "p",
+        "kt",
+        "pt",
+        "sl",
+        "fl",
+        "mb",
+        "CL(k/k)",
+        "_",
+        "CR(kk/p/kk)",
+        "_",
+        "_",
+        "_",
+        "_",
+        "k",
+        "p",
+        "k",
+        "p",
+        "k",
+        "p",
+        ".",
+        ".",
+        ".",
+        ".",
+    ]
+    all_csv = "\n".join(", ".join(r) for r in (row5, row4, row3, row2, row1))
+    all_patch = parse_patch_text(all_csv, name="JIS全記号テスト")
+    pdf_all = generate_recipe_pdf(
+        all_patch,
+        solid_yarn,
+        images=imgs,
+        config=RecipePdfConfig(blank_k=True, page2_orientation="landscape"),
+    )
+    assert pdf_all.startswith(b"%PDF-")
+    assert _count_pdf_pages(pdf_all) == 2
+    legend_keys = {e.key for e in collect_used_legend_entries(all_patch, blank_k=True)}
+    for sym in (
+        "k",
+        "p",
+        "kt",
+        "pt",
+        "sl",
+        "fl",
+        "mb",
+        ".",
+        "k2tog",
+        "skp",
+        "cdd",
+        "k3tog",
+        "sk2p",
+        "p2tog",
+        "ssp",
+        "p3tog_c",
+        "p3tog",
+        "sssp",
+        "yo",
+        "m1r",
+        "m1l",
+        "m1rp",
+        "m1lp",
+        "m1_loop",
+        "inc_r",
+        "inc_l",
+        "pinc_r",
+        "pinc_l",
+        "inc3",
+        "CL(k/k)",
+        "CR(kk/p/kk)",
+    ):
+        assert sym in legend_keys, f"Symbol {sym} missing from auto-extracted PDF legend"
+
+
+def test_cli_pdf_subcommand_writes_two_page_pdf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify `keito pdf --patch ... --yarn ... -o ...` end-to-end with fast mocked Blender."""
+    import keito.cli as cli_mod
+
+    def _fake_render(cache, yarn, out_dir, *, stem, config=None, on_progress=None):
+        out_path = Path(out_dir)
+        out_path.mkdir(parents=True, exist_ok=True)
+        front = _make_dummy_webp(out_path / f"{stem}_front.webp", (215, 200, 180))
+        angled = _make_dummy_webp(out_path / f"{stem}_angled.webp", (195, 180, 165))
+        back = _make_dummy_webp(out_path / f"{stem}_back.webp", (185, 175, 160))
+        return RenderOutput(
+            front_webp=front,
+            angled_webp=angled,
+            back_webp=back,
+            top_webp=None,
+            glb=None,
+            cycles_backend="MOCK_OPTIX",
+            total_seconds=0.02,
+            front_bytes=front.stat().st_size,
+            angled_bytes=angled.stat().st_size,
+            back_bytes=back.stat().st_size,
+            fuzz_applied=False,
+            estimated_yarn_length_m=cache.estimated_yarn_length_m,
+        )
+
+    monkeypatch.setattr(cli_mod, "render_relaxed_cache", _fake_render)
+    out_pdf = tmp_path / "cli_recipe.pdf"
+    rc = cli_main(
+        [
+            "pdf",
+            "--patch",
+            str(EXAMPLES_PATCHES / "basic_rib_1x1.csv"),
+            "--yarn",
+            str(EXAMPLES_YARNS / "wool_solid_aran.yaml"),
+            "--quality",
+            "preview",
+            "--iterations",
+            "50",
+            "--work-dir",
+            str(tmp_path / "work"),
+            "-o",
+            str(out_pdf),
+        ]
+    )
+    assert rc == 0
+    assert out_pdf.is_file()
+    raw = out_pdf.read_bytes()
+    assert raw.startswith(b"%PDF-")
+    assert _count_pdf_pages(raw) == 2

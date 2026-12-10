@@ -2117,31 +2117,59 @@ function openLightbox(src, caption = "レンダリング拡大表示") {
   if (!dlg.open) dlg.showModal();
 }
 
-function setActiveSwatchView(view) {
-  state.activeView = view;
-  document.querySelectorAll("#yarnViewerTabs .vtab").forEach((btn) => {
-    btn.classList.toggle("is-active", btn.dataset.view === view);
-  });
+function updateYarnViewerLabels(result) {
+  const isCirc = Boolean(result && result.knitting_mode === "circular");
+  const hasTop = Boolean(result && result.top_url);
+  $("yarnTabFront").textContent = isCirc ? "正面" : "表";
+  $("yarnTabAngled").textContent = "斜め";
+  $("yarnTabBack").textContent = isCirc ? "背面" : "裏";
+  $("yarnTabTop").hidden = !(isCirc || hasTop);
+  $("swatchFrontCap").textContent = isCirc ? "正面（手前側）" : "表（編み図比較）";
+  $("swatchAngledCap").textContent = isCirc ? "斜め俯瞰（立体形状）" : "斜め（立体凹凸）";
+  $("swatchBackCap").textContent = isCirc ? "背面（180°反対側・段切替）" : "裏（裏面）";
+  $("swatchTopCap").textContent = "真上（頭頂・上口）";
+}
 
+function setActiveSwatchView(view) {
   const res = state.lastSwatchResult;
   const hasFront = Boolean(res && res.front_url);
   const hasAngled = Boolean(res && res.angled_url);
+  const hasBack = Boolean(res && res.back_url);
+  const hasTop = Boolean(res && res.top_url);
   const hasGlb = Boolean(res && res.glb_url);
 
-  const isSplit = view === "split";
-  const showFront = hasFront && (isSplit || view === "front");
-  const showAngled = hasAngled && (isSplit || view === "angled");
-  const showGlb = hasGlb && view === "glb";
-  const showMedia = showFront || showAngled;
+  let effView = view;
+  if (effView === "top" && !hasTop && res) {
+    effView = "split";
+  }
+  state.activeView = effView;
+  document.querySelectorAll("#yarnViewerTabs .vtab").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.view === effView);
+  });
+
+  const isSplit = effView === "split";
+  const showFront = hasFront && (isSplit || effView === "front");
+  const showAngled = hasAngled && (isSplit || effView === "angled");
+  const showBack = hasBack && (isSplit || effView === "back");
+  const showTop = hasTop && (isSplit || effView === "top");
+  const showGlb = hasGlb && effView === "glb";
+  const visibleCount = [showFront, showAngled, showBack, showTop].filter(Boolean).length;
+  const showMedia = visibleCount > 0;
 
   const mediaGrid = $("swatchMediaGrid");
   mediaGrid.hidden = !showMedia;
-  mediaGrid.classList.toggle("is-split", isSplit && showFront && showAngled);
+  mediaGrid.classList.toggle("is-split", isSplit && visibleCount === 2);
+  mediaGrid.classList.toggle("is-split-3", isSplit && visibleCount === 3);
+  mediaGrid.classList.toggle("is-split-4", isSplit && visibleCount >= 4);
 
   $("swatchFrontFigure").hidden = !showFront;
   $("swatchFrontImg").hidden = !showFront;
   $("swatchAngledFigure").hidden = !showAngled;
   $("swatchAngledImg").hidden = !showAngled;
+  $("swatchBackFigure").hidden = !showBack;
+  $("swatchBackImg").hidden = !showBack;
+  $("swatchTopFigure").hidden = !showTop;
+  $("swatchTopImg").hidden = !showTop;
   $("swatchModelViewer").hidden = !showGlb;
   $("swatchPlaceholder").hidden = showMedia || showGlb;
 }
@@ -2150,9 +2178,16 @@ function renderSwatchResult(result) {
   state.lastSwatchResult = result;
   const bust = `?t=${Date.now()}`;
   if (result.front_url) $("swatchFrontImg").src = `${result.front_url}${bust}`;
+  else $("swatchFrontImg").removeAttribute("src");
   if (result.angled_url) $("swatchAngledImg").src = `${result.angled_url}${bust}`;
+  else $("swatchAngledImg").removeAttribute("src");
+  if (result.back_url) $("swatchBackImg").src = `${result.back_url}${bust}`;
+  else $("swatchBackImg").removeAttribute("src");
+  if (result.top_url) $("swatchTopImg").src = `${result.top_url}${bust}`;
+  else $("swatchTopImg").removeAttribute("src");
   if (result.glb_url) $("swatchModelViewer").setAttribute("src", `${result.glb_url}${bust}`);
 
+  updateYarnViewerLabels(result);
   setActiveSwatchView(state.activeView);
 
   const banner = $("gradientPreviewBanner");
@@ -2644,10 +2679,24 @@ function bindEvents() {
     btn.addEventListener("click", () => setActiveSwatchView(btn.dataset.view));
   });
   $("swatchFrontImg").addEventListener("click", () => {
-    if ($("swatchFrontImg").src) openLightbox($("swatchFrontImg").src, "3D編み地プレビュー — 正面");
+    if ($("swatchFrontImg").src) {
+      openLightbox($("swatchFrontImg").src, `3D編み地プレビュー — ${$("swatchFrontCap").textContent}`);
+    }
   });
   $("swatchAngledImg").addEventListener("click", () => {
-    if ($("swatchAngledImg").src) openLightbox($("swatchAngledImg").src, "3D編み地プレビュー — 斜め");
+    if ($("swatchAngledImg").src) {
+      openLightbox($("swatchAngledImg").src, `3D編み地プレビュー — ${$("swatchAngledCap").textContent}`);
+    }
+  });
+  $("swatchBackImg").addEventListener("click", () => {
+    if ($("swatchBackImg").src) {
+      openLightbox($("swatchBackImg").src, `3D編み地プレビュー — ${$("swatchBackCap").textContent}`);
+    }
+  });
+  $("swatchTopImg").addEventListener("click", () => {
+    if ($("swatchTopImg").src) {
+      openLightbox($("swatchTopImg").src, `3D編み地プレビュー — ${$("swatchTopCap").textContent}`);
+    }
   });
   $("btnCloseLightbox").addEventListener("click", () => $("imageLightboxModal").close());
   $("imageLightboxModal").addEventListener("click", (ev) => {

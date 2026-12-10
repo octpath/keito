@@ -31,6 +31,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglu1-mesa \
     libgomp1 \
     libfontconfig1 \
+    # 日本語レシピ PDF 生成用 TrueType フォント
+    fonts-ipafont-gothic \
     && rm -rf /var/lib/apt/lists/*
 
 # 公式 Blender 4.2 LTS の導入（Principled BSDF 新Sheen・Draco圧縮対応）

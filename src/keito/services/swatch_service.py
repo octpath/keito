@@ -207,6 +207,7 @@ class SwatchPreviewResult(BaseModel):
     run_id: str
     patch_id: str
     patch_content_hash: str
+    knitting_mode: KnittingMode = "flat"
     yarn_name: str
     yarn_physics_cache_key: str
     reused_physics_cache: bool
@@ -217,9 +218,13 @@ class SwatchPreviewResult(BaseModel):
     gradient_plan: GradientPreviewPlan | None = None
     front_webp: str | None = None
     angled_webp: str | None = None
+    back_webp: str | None = None
+    top_webp: str | None = None
     glb: str | None = None
     front_rel: str | None = None
     angled_rel: str | None = None
+    back_rel: str | None = None
+    top_rel: str | None = None
     glb_rel: str | None = None
     metrics: RelaxationMetrics
     render_output: RenderOutput
@@ -392,12 +397,15 @@ class SwatchPreviewService:
         width: int = 768,
         iterations: int = 450,
         render_angled: bool = True,
+        render_back: bool = True,
+        render_top: bool = True,
         export_glb: bool = True,
+        reuse_existing_renders: bool = False,
         device: Literal["auto", "cuda", "cpu"] = "auto",
         gradient_plan: GradientPreviewPlan | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> SwatchPreviewResult:
-        """Generate 3D swatch `.webp` and `.glb` assets for an in-memory or loaded `Patch`."""
+        """Generate multi-view 3D swatch `.webp` and `.glb` assets for an in-memory/loaded Patch."""
         t0 = time.perf_counter()
         label = (patch_label or patch.name or "draft").strip() or "draft"
         p_hash = patch_content_hash(patch)
@@ -416,29 +424,66 @@ class SwatchPreviewService:
 
         safe_prefix = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in label)[:28]
         safe_prefix = safe_prefix.strip("_-") or "draft"
+        is_circular = patch.knitting_mode == "circular"
+        want_top = bool(render_top and is_circular)
         sig = hashlib.sha256(
-            f"{p_hash}|{yarn.model_dump_json()}|{samples}|{width}|{int(render_angled)}|{int(export_glb)}".encode()
+            f"{p_hash}|{yarn.model_dump_json()}|{samples}|{width}|"
+            f"{int(render_angled)}|{int(render_back)}|{int(want_top)}|{int(export_glb)}".encode()
         ).hexdigest()[:12]
         run_id = f"{safe_prefix}__{sig}"
         out_dir = self.previews_dir / run_id
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        ren_cfg = RenderConfig(
-            blender_executable=self.blender_executable,
-            width=width,
-            samples=samples,
-            render_front=True,
-            render_angled=render_angled,
-            export_glb=export_glb,
-        )
-        render_out = render_relaxed_cache(
-            cache,
-            yarn,
-            out_dir,
-            stem=run_id,
-            config=ren_cfg,
-            on_progress=on_progress,
-        )
+        # Fast-path reuse when identical multi-view assets already exist on disk (e.g. Recipe PDF).
+        cand_front = out_dir / f"{run_id}_front.webp"
+        cand_angled = (out_dir / f"{run_id}_angled.webp") if render_angled else None
+        cand_back = (out_dir / f"{run_id}_back.webp") if render_back else None
+        cand_top = (out_dir / f"{run_id}_top.webp") if want_top else None
+        cand_glb = (out_dir / f"{run_id}.glb") if export_glb else None
+        needed_existing = [
+            p for p in (cand_front, cand_angled, cand_back, cand_top, cand_glb) if p is not None
+        ]
+        if reuse_existing_renders and needed_existing and all(p.is_file() for p in needed_existing):
+            emit_log(
+                on_progress,
+                "blender",
+                f"Reusing existing multi-view renders at {run_id}",
+                progress=0.98,
+            )
+            render_out = RenderOutput(
+                front_webp=cand_front,
+                angled_webp=cand_angled,
+                back_webp=cand_back,
+                top_webp=cand_top,
+                glb=cand_glb,
+                cycles_backend="CACHED",
+                total_seconds=0.0,
+                front_bytes=cand_front.stat().st_size,
+                angled_bytes=cand_angled.stat().st_size if cand_angled else None,
+                back_bytes=cand_back.stat().st_size if cand_back else None,
+                top_bytes=cand_top.stat().st_size if cand_top else None,
+                glb_bytes=cand_glb.stat().st_size if cand_glb else None,
+                estimated_yarn_length_m=cache.estimated_yarn_length_m,
+            )
+        else:
+            ren_cfg = RenderConfig(
+                blender_executable=self.blender_executable,
+                width=width,
+                samples=samples,
+                render_front=True,
+                render_angled=render_angled,
+                render_back=render_back,
+                render_top=want_top,
+                export_glb=export_glb,
+            )
+            render_out = render_relaxed_cache(
+                cache,
+                yarn,
+                out_dir,
+                stem=run_id,
+                config=ren_cfg,
+                on_progress=on_progress,
+            )
         total_sec = round(time.perf_counter() - t0, 3)
 
         def _rel(p: Path | None) -> str | None:
@@ -463,6 +508,7 @@ class SwatchPreviewService:
             run_id=run_id,
             patch_id=label,
             patch_content_hash=p_hash,
+            knitting_mode=patch.knitting_mode,
             yarn_name=yarn.name,
             yarn_physics_cache_key=yarn.physics_cache_key(),
             reused_physics_cache=reused,
@@ -473,9 +519,13 @@ class SwatchPreviewService:
             gradient_plan=gradient_plan,
             front_webp=str(render_out.front_webp) if render_out.front_webp else None,
             angled_webp=str(render_out.angled_webp) if render_out.angled_webp else None,
+            back_webp=str(render_out.back_webp) if render_out.back_webp else None,
+            top_webp=str(render_out.top_webp) if render_out.top_webp else None,
             glb=str(render_out.glb) if render_out.glb else None,
             front_rel=_rel(render_out.front_webp),
             angled_rel=_rel(render_out.angled_webp),
+            back_rel=_rel(render_out.back_webp),
+            top_rel=_rel(render_out.top_webp),
             glb_rel=_rel(render_out.glb),
             metrics=cache.metrics,
             render_output=render_out,
@@ -490,12 +540,15 @@ class SwatchPreviewService:
         width: int = 768,
         iterations: int = 450,
         render_angled: bool = True,
+        render_back: bool = True,
+        render_top: bool = True,
         export_glb: bool = True,
+        reuse_existing_renders: bool = False,
         device: Literal["auto", "cuda", "cpu"] = "auto",
         gradient_plan: GradientPreviewPlan | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> SwatchPreviewResult:
-        """Generate 3D swatch `.webp` and `.glb` assets for a saved `(patch_id, yarn)`."""
+        """Generate multi-view 3D swatch `.webp` & `.glb` assets for a saved `(patch_id, yarn)`."""
         patch = self.load_patch(patch_id)
         return self.render_patch_swatch(
             patch,
@@ -505,7 +558,10 @@ class SwatchPreviewService:
             width=width,
             iterations=iterations,
             render_angled=render_angled,
+            render_back=render_back,
+            render_top=render_top,
             export_glb=export_glb,
+            reuse_existing_renders=reuse_existing_renders,
             device=device,
             gradient_plan=gradient_plan,
             on_progress=on_progress,

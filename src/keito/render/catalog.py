@@ -29,6 +29,8 @@ class CatalogEntry:
     glb: Path | None
     render_seconds: float
     cycles_backend: str | None
+    back_webp: Path | None = None
+    top_webp: Path | None = None
 
 
 def _color_swatches_html(yarn: YarnConfig) -> str:
@@ -117,18 +119,33 @@ def write_comparison_catalog(
             else ""
         )
 
+        is_circular = entry.cache.knitting_mode == "circular"
         img_blocks: list[str] = []
         if entry.front_webp and entry.front_webp.exists():
             href = _rel_href(entry.front_webp, base_dir)
+            front_lbl = "Front" if is_circular else "Front Ortho (RS)"
             img_blocks.append(
-                f'<figure><img src="{href}" alt="Front orthographic render" loading="lazy"/>'
-                f"<figcaption>Front Ortho ({_format_bytes(entry.front_webp)})</figcaption></figure>"
+                f'<figure><img src="{href}" alt="{front_lbl} render" loading="lazy"/>'
+                f"<figcaption>{front_lbl} ({_format_bytes(entry.front_webp)})</figcaption></figure>"
             )
         if entry.angled_webp and entry.angled_webp.exists():
             href = _rel_href(entry.angled_webp, base_dir)
             img_blocks.append(
                 f'<figure><img src="{href}" alt="Angled perspective render" loading="lazy"/>'
                 f"<figcaption>Angled 3/4 ({_format_bytes(entry.angled_webp)})</figcaption></figure>"
+            )
+        if entry.back_webp and entry.back_webp.exists():
+            href = _rel_href(entry.back_webp, base_dir)
+            back_lbl = "Back (180°)" if is_circular else "Back Ortho (WS)"
+            img_blocks.append(
+                f'<figure><img src="{href}" alt="{back_lbl} render" loading="lazy"/>'
+                f"<figcaption>{back_lbl} ({_format_bytes(entry.back_webp)})</figcaption></figure>"
+            )
+        if entry.top_webp and entry.top_webp.exists():
+            href = _rel_href(entry.top_webp, base_dir)
+            img_blocks.append(
+                f'<figure><img src="{href}" alt="Top crown render" loading="lazy"/>'
+                f"<figcaption>Top / Crown ({_format_bytes(entry.top_webp)})</figcaption></figure>"
             )
 
         glb_link = (

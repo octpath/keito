@@ -1443,6 +1443,8 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     dirtyRows: new Set(),
     paintRafId: null,
     lastSwatchResult: null,
+    lastRenderedSig: null,
+    pendingPdfExport: false,
     activeView: "split",
     activeEventSource: null,
     // Cached SVG geometry for O(1) hit-testing & fast zoom
@@ -2970,30 +2972,61 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     box.scrollTop = box.scrollHeight;
   }
 
+  function updateChartViewerLabels(result) {
+    const isCirc = Boolean(
+      (result && result.knitting_mode === "circular") || (!result && st.knittingMode === "circular")
+    );
+    const hasTop = Boolean(result && result.top_url);
+    $("chartTabFront").textContent = isCirc ? "正面" : "表";
+    $("chartTabAngled").textContent = "斜め";
+    $("chartTabBack").textContent = isCirc ? "背面" : "裏";
+    $("chartTabTop").hidden = !(isCirc || hasTop);
+    $("chartFrontCap").textContent = isCirc ? "正面（手前側）" : "表（編み図1対1比較）";
+    $("chartAngledCap").textContent = isCirc ? "斜め俯瞰（立体形状）" : "斜め見下ろし（立体凹凸）";
+    $("chartBackCap").textContent = isCirc ? "背面（180°反対側・段切替）" : "裏（裏面）";
+    $("chartTopCap").textContent = "真上（頭頂・上口）";
+  }
+
   function setChartPreviewView(view) {
-    st.activeView = view;
-    document.querySelectorAll("#chartViewerTabs .vtab").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.view === view);
-    });
     const res = st.lastSwatchResult;
     const hasFront = Boolean(res && res.front_url);
     const hasAngled = Boolean(res && res.angled_url);
+    const hasBack = Boolean(res && res.back_url);
+    const hasTop = Boolean(res && res.top_url);
     const hasGlb = Boolean(res && res.glb_url);
 
-    const isSplit = view === "split";
-    const showFront = hasFront && (isSplit || view === "front");
-    const showAngled = hasAngled && (isSplit || view === "angled");
-    const showGlb = hasGlb && view === "glb";
-    const showMedia = showFront || showAngled;
+    let effView = view;
+    if (effView === "top" && !hasTop && res) {
+      effView = "split";
+    }
+    st.activeView = effView;
+    document.querySelectorAll("#chartViewerTabs .vtab").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.view === effView);
+    });
+
+    const isSplit = effView === "split";
+    const showFront = hasFront && (isSplit || effView === "front");
+    const showAngled = hasAngled && (isSplit || effView === "angled");
+    const showBack = hasBack && (isSplit || effView === "back");
+    const showTop = hasTop && (isSplit || effView === "top");
+    const showGlb = hasGlb && effView === "glb";
+    const visibleCount = [showFront, showAngled, showBack, showTop].filter(Boolean).length;
+    const showMedia = visibleCount > 0;
 
     const mediaGrid = $("chartMediaGrid");
     mediaGrid.hidden = !showMedia;
-    mediaGrid.classList.toggle("is-split", isSplit && showFront && showAngled);
+    mediaGrid.classList.toggle("is-split", isSplit && visibleCount === 2);
+    mediaGrid.classList.toggle("is-split-3", isSplit && visibleCount === 3);
+    mediaGrid.classList.toggle("is-split-4", isSplit && visibleCount >= 4);
 
     $("chartFrontFigure").hidden = !showFront;
     $("chartFrontImg").hidden = !showFront;
     $("chartAngledFigure").hidden = !showAngled;
     $("chartAngledImg").hidden = !showAngled;
+    $("chartBackFigure").hidden = !showBack;
+    $("chartBackImg").hidden = !showBack;
+    $("chartTopFigure").hidden = !showTop;
+    $("chartTopImg").hidden = !showTop;
     $("chartModelViewer").hidden = !showGlb;
     $("chartSwatchPlaceholder").hidden = showMedia || showGlb;
   }
@@ -3002,8 +3035,15 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     st.lastSwatchResult = result;
     const bust = `?t=${Date.now()}`;
     if (result.front_url) $("chartFrontImg").src = `${result.front_url}${bust}`;
+    else $("chartFrontImg").removeAttribute("src");
     if (result.angled_url) $("chartAngledImg").src = `${result.angled_url}${bust}`;
+    else $("chartAngledImg").removeAttribute("src");
+    if (result.back_url) $("chartBackImg").src = `${result.back_url}${bust}`;
+    else $("chartBackImg").removeAttribute("src");
+    if (result.top_url) $("chartTopImg").src = `${result.top_url}${bust}`;
+    else $("chartTopImg").removeAttribute("src");
     if (result.glb_url) $("chartModelViewer").setAttribute("src", `${result.glb_url}${bust}`);
+    updateChartViewerLabels(result);
     setChartPreviewView(st.activeView);
 
     const m = result.metrics || {};
@@ -3030,27 +3070,132 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     `;
   }
 
-  async function handleRenderChartSwatch() {
+  function getSelectedChartYarnRecord() {
     const yarns = getYarns() || [];
     const selectedVal = $("chartYarnSelect").value;
-    const yarnRec = yarns.find((y) => `${y.source}:${y.id}` === selectedVal) || yarns[0];
+    return yarns.find((y) => `${y.source}:${y.id}` === selectedVal) || yarns[0] || null;
+  }
+
+  function computeCurrentChartRenderSig() {
+    const yarnRec = getSelectedChartYarnRecord();
+    return JSON.stringify({
+      grid: st.grid,
+      knittingMode: st.knittingMode,
+      bottomEdge: st.bottomEdge,
+      topEdge: st.topEdge,
+      yarnId: yarnRec ? `${yarnRec.source}:${yarnRec.id}` : "",
+      yarnCfg: yarnRec ? yarnRec.config : null,
+      quality: $("chartQualitySelect").value,
+    });
+  }
+
+  function setChartActionButtonsDisabled(disabled) {
+    $("btnChartRenderSwatch").disabled = disabled;
+    $("btnChartExportPdf").disabled = disabled;
+    $("btnChartViewerExportPdf").disabled = disabled;
+  }
+
+  async function downloadRecipePdfNow() {
+    const yarnRec = getSelectedChartYarnRecord();
     if (!yarnRec) {
+      showAlert("PDF出力に使用する毛糸が見つかりません。");
+      return;
+    }
+    const q = QUALITY_PRESETS[$("chartQualitySelect").value] || QUALITY_PRESETS.standard;
+    const patchName = $("chartPatchName").value.trim() || st.selectedRecord?.name || st.selectedRecord?.id || "keito_recipe";
+
+    setChartActionButtonsDisabled(true);
+    $("chartProgressLabel").textContent = "レシピPDF（多視点3D画像＋ベクターJIS編み図）を生成中...";
+    showAlert(null);
+
+    try {
+      const resp = await fetch("/api/export/recipe-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          patch_grid: st.grid,
+          patch_name: patchName,
+          knitting_mode: st.knittingMode,
+          bottom_edge: st.bottomEdge,
+          top_edge: st.topEdge,
+          crown_gather: st.topEdge === "crown_gather",
+          yarn: yarnRec.config,
+          samples: q.samples,
+          width: q.width,
+          iterations: q.iterations,
+          blank_k: Boolean(st.blankK),
+        }),
+      });
+      if (!resp.ok) {
+        let detail = `HTTP ${resp.status}`;
+        try {
+          const body = await resp.json();
+          if (body?.detail) detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+        } catch {
+          // ignore
+        }
+        throw new Error(detail);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const safeStem = patchName.replace(/[\\/:*?"<>|]/g, "_").trim() || "keito_recipe";
+      a.download = `${safeStem}_recipe.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      $("chartProgressLabel").textContent = `レシピPDF（${safeStem}_recipe.pdf）をダウンロードしました`;
+      showToast(`レシピPDF「${safeStem}_recipe.pdf」を出力しました`);
+    } catch (err) {
+      showAlert(`PDF出力エラー: ${err.message}`);
+      showToast("レシピPDFの出力に失敗しました", true);
+      $("chartProgressLabel").textContent = `PDF出力エラー: ${err.message}`;
+    } finally {
+      setChartActionButtonsDisabled(false);
+    }
+  }
+
+  async function handleExportRecipePdf() {
+    const yarnRec = getSelectedChartYarnRecord();
+    if (!yarnRec) {
+      showAlert("PDF出力に使用する毛糸が見つかりません。");
+      return;
+    }
+    const currentSig = computeCurrentChartRenderSig();
+    if (st.lastSwatchResult && st.lastRenderedSig === currentSig) {
+      await downloadRecipePdfNow();
+      return;
+    }
+    // Auto-run multi-view 3D preview first with live SSE progress, then auto-download PDF!
+    st.pendingPdfExport = true;
+    showToast("最新の多視点3D画像を生成してからレシピPDFを出力します...");
+    await handleRenderChartSwatch();
+  }
+
+  async function handleRenderChartSwatch() {
+    const yarnRec = getSelectedChartYarnRecord();
+    if (!yarnRec) {
+      st.pendingPdfExport = false;
       showAlert("プレビューに使用する毛糸が見つかりません。");
       return;
     }
 
     const q = QUALITY_PRESETS[$("chartQualitySelect").value] || QUALITY_PRESETS.standard;
+    const renderSig = computeCurrentChartRenderSig();
     if (st.activeEventSource) {
       st.activeEventSource.close();
       st.activeEventSource = null;
     }
 
-    const btn = $("btnChartRenderSwatch");
-    btn.disabled = true;
+    setChartActionButtonsDisabled(true);
     $("chartProgressWrap").hidden = false;
     $("chartProgressBar").style.width = "2%";
     $("chartProgressPct").textContent = "2%";
-    $("chartProgressLabel").textContent = "編集中の編み図を検証・送信中...";
+    $("chartProgressLabel").textContent = st.pendingPdfExport
+      ? "PDF用の多視点3D画像を生成中..."
+      : "編集中の編み図を検証・送信中...";
     $("chartLogStatusPill").textContent = "実行中";
     $("chartLogStatusPill").className = "pill pill-accent";
     showAlert(null);
@@ -3070,6 +3215,8 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
           width: q.width,
           iterations: q.iterations,
           render_angled: true,
+          render_back: true,
+          render_top: true,
           export_glb: true,
         }),
       });
@@ -3092,13 +3239,22 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
         const snap = JSON.parse(ev.data);
         es.close();
         st.activeEventSource = null;
-        btn.disabled = false;
         $("chartProgressBar").style.width = "100%";
         $("chartProgressPct").textContent = "100%";
         $("chartProgressLabel").textContent = "3Dプレビュー生成完了";
         $("chartLogStatusPill").textContent = "完了";
         $("chartLogStatusPill").className = "pill pill-hit";
-        if (snap.result) displayChartSwatchResult(snap.result);
+        if (snap.result) {
+          st.lastRenderedSig = renderSig;
+          displayChartSwatchResult(snap.result);
+        }
+        const shouldExportPdf = st.pendingPdfExport;
+        st.pendingPdfExport = false;
+        if (shouldExportPdf) {
+          downloadRecipePdfNow();
+        } else {
+          setChartActionButtonsDisabled(false);
+        }
       });
 
       es.addEventListener("error", (ev) => {
@@ -3113,7 +3269,8 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
         }
         es.close();
         st.activeEventSource = null;
-        btn.disabled = false;
+        st.pendingPdfExport = false;
+        setChartActionButtonsDisabled(false);
         $("chartProgressLabel").textContent = `エラー: ${msg}`;
         $("chartLogStatusPill").textContent = "エラー";
         $("chartLogStatusPill").className = "pill pill-miss";
@@ -3121,7 +3278,8 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
         appendChartLog({ stage: "job", level: "ERROR", message: msg });
       });
     } catch (err) {
-      btn.disabled = false;
+      st.pendingPdfExport = false;
+      setChartActionButtonsDisabled(false);
       $("chartProgressWrap").hidden = true;
       $("chartLogStatusPill").textContent = "エラー";
       $("chartLogDetails").open = true;
@@ -3179,6 +3337,7 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     $("btnChartDuplicate").addEventListener("click", handleDuplicatePatch);
     $("btnChartDelete").addEventListener("click", handleDeletePatch);
     $("btnChartCsvModal").addEventListener("click", openCsvModal);
+    $("btnChartExportPdf").addEventListener("click", handleExportRecipePdf);
 
     // Custom cable builder (Japanese-first fields + live SVG icon preview)
     const updateCustomCablePreview = () => {
@@ -3341,19 +3500,33 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
       URL.revokeObjectURL(url);
     });
 
-    // 3D Swatch preview controls & lightbox zoom inside Chart tab
-    $("btnChartRenderSwatch").addEventListener("click", handleRenderChartSwatch);
+    // 3D Swatch preview controls, PDF export & lightbox zoom inside Chart tab
+    $("btnChartRenderSwatch").addEventListener("click", () => {
+      st.pendingPdfExport = false;
+      handleRenderChartSwatch();
+    });
+    $("btnChartViewerExportPdf").addEventListener("click", handleExportRecipePdf);
     document.querySelectorAll("#chartViewerTabs .vtab").forEach((btn) => {
       btn.addEventListener("click", () => setChartPreviewView(btn.dataset.view));
     });
     $("chartFrontImg").addEventListener("click", () => {
       if (openLightbox && $("chartFrontImg").src) {
-        openLightbox($("chartFrontImg").src, "編み図 3Dプレビュー — 正面（編み図比較）");
+        openLightbox($("chartFrontImg").src, `編み図 3Dプレビュー — ${$("chartFrontCap").textContent}`);
       }
     });
     $("chartAngledImg").addEventListener("click", () => {
       if (openLightbox && $("chartAngledImg").src) {
-        openLightbox($("chartAngledImg").src, "編み図 3Dプレビュー — 斜め見下ろし（立体凹凸）");
+        openLightbox($("chartAngledImg").src, `編み図 3Dプレビュー — ${$("chartAngledCap").textContent}`);
+      }
+    });
+    $("chartBackImg").addEventListener("click", () => {
+      if (openLightbox && $("chartBackImg").src) {
+        openLightbox($("chartBackImg").src, `編み図 3Dプレビュー — ${$("chartBackCap").textContent}`);
+      }
+    });
+    $("chartTopImg").addEventListener("click", () => {
+      if (openLightbox && $("chartTopImg").src) {
+        openLightbox($("chartTopImg").src, `編み図 3Dプレビュー — ${$("chartTopCap").textContent}`);
       }
     });
     $("btnChartClearLogs").addEventListener("click", () => {

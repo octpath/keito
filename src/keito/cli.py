@@ -17,6 +17,7 @@ from keito.render import (
     render_relaxed_cache,
     run_batch_comparison,
 )
+from keito.services import RecipeImages, RecipePdfConfig, write_recipe_pdf
 from keito.solver import RelaxedPatchCache, SolverConfig, build_relaxed_cache, relax_patch
 from keito.topology import TopologyConfig, generate_topology, inspect_topology
 
@@ -213,6 +214,8 @@ def _cmd_render(args: argparse.Namespace) -> int:
             export_glb=not args.no_glb,
             render_front=not args.no_front,
             render_angled=not args.no_angled,
+            render_back=not args.no_back,
+            render_top=not args.no_top,
             device=args.blender_device,
         )
         out = render_relaxed_cache(
@@ -227,12 +230,19 @@ def _cmd_render(args: argparse.Namespace) -> int:
         if out.estimated_yarn_length_m is not None
         else cache.estimated_yarn_length_m
     )
+    top_line = (
+        f"    top   : {out.top_webp} ({_fmt_size(out.top_bytes)})\n"
+        if out.top_webp is not None
+        else ""
+    )
     print(
         f"OK  render [{stem}] (relax={relax_sec:.2f}s, blender={out.total_seconds:.2f}s, "
         f"backend={out.cycles_backend or 'GLB'}, fuzz={out.fuzz_applied}, "
         f"yarn_length={yarn_len_m:.2f}m)\n"
         f"    front : {out.front_webp} ({_fmt_size(out.front_bytes)})\n"
         f"    angled: {out.angled_webp} ({_fmt_size(out.angled_bytes)})\n"
+        f"    back  : {out.back_webp} ({_fmt_size(out.back_bytes)})\n"
+        f"{top_line}"
         f"    glb   : {out.glb} ({_fmt_size(out.glb_bytes)})"
     )
     return 0
@@ -273,6 +283,8 @@ def _cmd_batch(args: argparse.Namespace) -> int:
             export_glb=not args.no_glb,
             render_front=True,
             render_angled=not args.no_angled,
+            render_back=not args.no_back,
+            render_top=not args.no_top,
             device=args.blender_device,
         )
         on_progress = _resolve_progress_callback(args)
@@ -300,12 +312,109 @@ def _cmd_batch(args: argparse.Namespace) -> int:
         yarn_len = (
             f"{ro.estimated_yarn_length_m:.2f}m" if ro.estimated_yarn_length_m is not None else "-"
         )
+        top_part = f" top={_fmt_size(ro.top_bytes):>7s}" if ro.top_bytes is not None else ""
         print(
             f"    - {item.yarn_id:24s} [{tag:10s}] "
             f"yarn={yarn_len:>7s} render={ro.total_seconds:5.2f}s ({ro.cycles_backend or 'GLB'}) "
             f"front={_fmt_size(ro.front_bytes):>7s} angled={_fmt_size(ro.angled_bytes):>7s} "
+            f"back={_fmt_size(ro.back_bytes):>7s}{top_part} "
             f"glb={_fmt_size(ro.glb_bytes):>7s}"
         )
+    return 0
+
+
+def _cmd_pdf(args: argparse.Namespace) -> int:
+    on_progress = _resolve_progress_callback(args)
+    try:
+        patch = parse_patch_file(args.patch)
+        yarn = load_yarn_file(args.yarn)
+    except (PatchParseError, YarnConfigError, OSError) as exc:
+        print(f"ERR: {exc}", file=sys.stderr)
+        return 1
+
+    if args.quality == "final":
+        width = args.width or 1024
+        samples = args.samples or 64
+        iterations = args.iterations or 500
+    else:
+        width = args.width or 768
+        samples = args.samples or 32
+        iterations = args.iterations or 350
+
+    topo_cfg = TopologyConfig(
+        pad_left=args.pad,
+        pad_right=args.pad,
+        pad_bottom=args.pad,
+        pad_top=args.pad,
+        border_style=args.border_style,
+    )
+    sol_cfg = SolverConfig(device=args.device, iterations=iterations)
+    stem = f"{patch.name or args.patch.stem}__{yarn.id or args.yarn.stem}"
+    out_pdf = args.out or (Path("outputs") / "pdf" / f"{stem}_recipe.pdf")
+    render_work_dir = args.work_dir or (out_pdf.parent / "_keito_pdf_renders" / stem)
+
+    try:
+        _, result = relax_patch(
+            patch,
+            yarn,
+            topology_config=topo_cfg,
+            solver_config=sol_cfg,
+            on_progress=on_progress,
+        )
+        cache = build_relaxed_cache(patch, yarn, result, topology_config=topo_cfg)
+        ren_cfg = RenderConfig(
+            blender_executable=args.blender,
+            width=width,
+            samples=samples,
+            enable_fuzz=not args.no_fuzz,
+            export_glb=False,
+            render_front=True,
+            render_angled=True,
+            render_back=True,
+            render_top=(patch.knitting_mode == "circular"),
+            device=args.blender_device,
+        )
+        ren_out = render_relaxed_cache(
+            cache,
+            yarn,
+            render_work_dir,
+            stem=stem,
+            config=ren_cfg,
+            on_progress=on_progress,
+        )
+        images = RecipeImages(
+            front=ren_out.front_webp,
+            angled=ren_out.angled_webp,
+            back=ren_out.back_webp,
+            top=ren_out.top_webp,
+        )
+        pdf_cfg = RecipePdfConfig(
+            blank_k=args.blank_k,
+            page2_orientation=args.orientation,
+        )
+        saved_pdf = write_recipe_pdf(
+            out_pdf,
+            patch,
+            yarn,
+            images=images,
+            estimated_yarn_length_m=cache.estimated_yarn_length_m,
+            relaxed_width_mm=cache.metrics.core_width_relaxed_mm,
+            config=pdf_cfg,
+        )
+    except (BlenderRenderError, FileNotFoundError, ValueError, OSError) as exc:
+        print(f"ERR: {exc}", file=sys.stderr)
+        return 1
+
+    views = ["front", "angled", "back"] + (["top"] if ren_out.top_webp else [])
+    print(
+        f"OK  pdf -> {saved_pdf} ({_fmt_size(saved_pdf.stat().st_size)}, 2 pages)\n"
+        f"    patch={patch.name or args.patch.stem} ({patch.num_cols}x{patch.num_rows}, "
+        f"mode={patch.knitting_mode}), yarn='{yarn.name}'\n"
+        f"    views={','.join(views)}, quality={args.quality} "
+        f"({width}px/{samples}spp), yarn_length={cache.estimated_yarn_length_m:.2f}m\n"
+        f"    relax={result.metrics.elapsed_seconds:.2f}s, "
+        f"blender={ren_out.total_seconds:.2f}s ({ren_out.cycles_backend or 'CYCLES'})"
+    )
     return 0
 
 
@@ -412,6 +521,10 @@ def _add_common_render_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--no-fuzz", action="store_true", help="Disable Cycles hair particle fuzz")
     parser.add_argument("--no-glb", action="store_true", help="Skip .glb export")
     parser.add_argument("--no-angled", action="store_true", help="Skip angled .webp render")
+    parser.add_argument("--no-back", action="store_true", help="Skip back .webp render")
+    parser.add_argument(
+        "--no-top", action="store_true", help="Skip top (crown) .webp render for circular patches"
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -499,6 +612,76 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_render_args(batch_parser)
     _add_debug_flag(batch_parser)
     batch_parser.set_defaults(func=_cmd_batch)
+
+    pdf_parser = sub.add_parser(
+        "pdf",
+        help="Render multi-view 3D images and export a 2-page tablet-friendly Knitting Recipe PDF",
+    )
+    pdf_parser.add_argument("--patch", type=Path, required=True, help="Input patch file (.csv)")
+    pdf_parser.add_argument("--yarn", type=Path, required=True, help="Input yarn YAML file")
+    pdf_parser.add_argument(
+        "-o",
+        "--out",
+        type=Path,
+        default=None,
+        help="Output PDF path (default: outputs/pdf/<patch>__<yarn>_recipe.pdf)",
+    )
+    pdf_parser.add_argument(
+        "--quality",
+        choices=("preview", "final"),
+        default="preview",
+        help="Render quality preset: preview (768px/32spp) or final (1024px/64spp)",
+    )
+    pdf_parser.add_argument("--width", type=int, default=None, help="Override render width px")
+    pdf_parser.add_argument("--samples", type=int, default=None, help="Override Cycles samples")
+    pdf_parser.add_argument(
+        "--iterations", type=int, default=None, help="Override solver iterations"
+    )
+    pdf_parser.add_argument(
+        "--blank-k",
+        action="store_true",
+        help="Leave knit (k) cells blank in the Page 2 JIS knitting chart",
+    )
+    pdf_parser.add_argument(
+        "--orientation",
+        choices=("auto", "portrait", "landscape"),
+        default="auto",
+        help="Page 2 chart orientation (default: auto)",
+    )
+    pdf_parser.add_argument(
+        "--work-dir",
+        type=Path,
+        default=None,
+        help="Directory for intermediate multi-view .webp renders",
+    )
+    pdf_parser.add_argument(
+        "--device",
+        choices=("auto", "cuda", "cpu"),
+        default="auto",
+        help="PyTorch physics device (default: auto)",
+    )
+    pdf_parser.add_argument("--pad", type=int, default=2, help="Dummy border size (default: 2)")
+    pdf_parser.add_argument(
+        "--border-style",
+        choices=("edge", "garter", "stockinette", "seed"),
+        default="edge",
+        help="Dummy border stitch pattern (default: edge)",
+    )
+    pdf_parser.add_argument(
+        "--blender",
+        type=str,
+        default="/usr/local/bin/blender",
+        help="Path to Blender 4.2 executable",
+    )
+    pdf_parser.add_argument(
+        "--blender-device",
+        choices=("AUTO", "OPTIX", "CUDA", "CPU"),
+        default="AUTO",
+        help="Blender Cycles backend (default: AUTO -> OPTIX/CUDA/CPU)",
+    )
+    pdf_parser.add_argument("--no-fuzz", action="store_true", help="Disable Cycles fuzz fibers")
+    _add_debug_flag(pdf_parser)
+    pdf_parser.set_defaults(func=_cmd_pdf)
 
     serve_parser = sub.add_parser(
         "serve",
