@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +24,23 @@ function readTextFiles(dir: string, exts: readonly string[]): Array<{ id: string
       const content = fs.readFileSync(full, "utf-8");
       return { id, filename, content };
     });
+}
+
+function walkFilesRelative(dir: string, baseDir = dir): string[] {
+  if (!fs.existsSync(dir)) return [];
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkFilesRelative(full, baseDir));
+    } else if (entry.isFile()) {
+      const rel = path.relative(baseDir, full).split(path.sep).join("/");
+      if (!rel.endsWith(".map") && rel !== "sw.js") {
+        results.push(`./${rel}`);
+      }
+    }
+  }
+  return results.sort();
 }
 
 /**
@@ -66,8 +84,88 @@ function keitoPresetsPlugin(): Plugin {
   };
 }
 
+/**
+ * Generates an offline-first precaching Service Worker (`dist/sw.js`) listing every built asset
+ * with relative `./` URLs so the entire PWA works 100% offline in airplane mode & GitHub Pages subpaths.
+ */
+function keitoOfflinePwaPlugin(): Plugin {
+  return {
+    name: "keito-offline-pwa-sw",
+    apply: "build",
+    closeBundle() {
+      const distDir = path.join(MOBILE_ROOT, "dist");
+      if (!fs.existsSync(distDir)) return;
+      const assets = ["./", ...walkFilesRelative(distDir)];
+      const versionHash = crypto
+        .createHash("sha256")
+        .update(assets.join("\n"))
+        .digest("hex")
+        .slice(0, 12);
+      const cacheName = `keito-mobile-${versionHash}`;
+
+      const swSource = `// Auto-generated KEITO-Mobile Offline Precaching Service Worker
+const CACHE_NAME = ${JSON.stringify(cacheName)};
+const PRECACHE_URLS = ${JSON.stringify(assets, null, 2)};
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys
+          .filter((k) => k.startsWith("keito-mobile-") && k !== CACHE_NAME)
+          .map((k) => caches.delete(k))
+      )
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
+});
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  event.respondWith(
+    caches.match(req, { ignoreSearch: true }).then((cached) => {
+      if (cached) return cached;
+      return fetch(req)
+        .then((res) => {
+          if (res && res.status === 200 && res.type === "basic") {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => {
+          if (req.mode === "navigate") {
+            return caches.match("./index.html");
+          }
+          return new Response("Offline", { status: 503 });
+        });
+    })
+  );
+});
+`;
+      fs.writeFileSync(path.join(distDir, "sw.js"), swSource, "utf-8");
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [keitoPresetsPlugin()],
+  base: "./",
+  plugins: [keitoPresetsPlugin(), keitoOfflinePwaPlugin()],
   server: {
     host: "0.0.0.0",
     port: 5173,

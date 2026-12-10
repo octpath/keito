@@ -1,0 +1,26 @@
+{
+  "name": "KEITO-Mobile — 3D編み地シミュレータ & JIS編み図",
+  "short_name": "KEITO",
+  "description": "ブラウザ完結・完全オフライン動作する3D物理緩和編み地シミュレータ＆日本式JIS編み図エディタ",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#11151c",
+  "theme_color": "#141820",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

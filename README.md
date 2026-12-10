@@ -41,7 +41,14 @@
 - **実物準拠の Ω キーホールループトポロジー**: 正立 V 字の噛み合い構造、裏表 Z 前後関係、平編み／輪編み・増減目・端処理の 1 本連続中心線を自動生成。
 - **PyTorch GPU/CPU 物理緩和 ＆ 高速着せ替えキャッシュ**: 伸縮・曲げ・非隣接線分接触反発・ブロッキング拘束をエネルギー最小化。同じ編み図×同じ物理キー（太さ・ゲージ・物性）であれば物理緩和をスキップし、色・段染め・毛羽・光沢だけを数秒で着せ替え再描画できます。
 - **実測消費糸長（m）の算出**: 非表示ダミー余白を除いた可視 3D 中心線長から消費糸長（`estimated_yarn_length_m`）を算出し、マイ糸帳・編み図エディタ・CLI・比較カタログすべてで確認できます。
-- **Headless Blender 4.2 Cycles 出力**: 正面平行投影＋斜め見下ろし（`.webp`）と、Draco 圧縮＋撚りノーマルマップ＋頂点カラー（`COLOR_0`）入りの軽量 3D モデル（`.glb`）を出力。
+- **Headless Blender 4.2 Cycles 多視点レンダリング＆出力**: 平編み 3 視点（表・斜め・裏）／輪編み 4 視点（正面・斜め・背面・真上）のカメラ追従ライティング一括撮影（`.webp`）と、Draco 圧縮＋撚りノーマルマップ＋頂点カラー（`COLOR_0`）入りの軽量 3D モデル（`.glb`）を出力。
+- **タブレット閲覧向け編み物レシピ PDF 出力（`keito pdf`）**: 多視点 3D 完成予想図・毛糸スペック・推定消費糸長・記号凡例と、ピンチズームでも劣化しない 1 ページ全体収めベクター JIS 編み図を 1 冊の PDF として出力。
+
+### 4. KEITO-Mobile（ブラウザ完結・完全オフライン PWA）
+- **`mobile/` サブプロジェクト（Vite + TypeScript + Three.js）**: PyTorch と Blender に依存せず、スマートフォン／iPad／PC のブラウザ単体で動作する静的 PWA。
+- **脱 PyTorch 物理緩和ソルバー**: 全エネルギー項の解析勾配＋$O(M)$ 3D 空間ハッシュによる **WebGPU Compute Shader (WGSL)** ＆ **CPU Web Worker** デュアルバックエンドと、60fps インプレース緩和アニメーション・0ms LRU 物理キャッシュを搭載。
+- **脱 Blender リアルタイム毛糸シェーダー**: 実寸（mm）プロシージャル撚り溝・濃色白浮き防止ウール Sheen・2 層起毛モヘアハロー＆接線微細毛羽、Canvas 2D 単糸プレビュー、高解像度 PNG スナップショット出力。
+- **タッチ最適化 UI ＆ オフライン永続化**: スマホ縦 3 タブ ⇄ iPad 横／PC 2 ペイン自動切替、3 モード誤操作防止 JIS 編み図エディタ（**編み進み段定規＆ランレングス読み上げガイド**・2 本指ピンチズーム・範囲リピート複製）、4 カード排他 3 モードマイ糸帳、`IndexedDB` 保存、デスクトップ版と 100% 互換の `.yaml` / `.csv` / 印刷用ベクター `.svg` 入出力。
 
 ---
 
@@ -90,6 +97,18 @@ uv run keito serve --host 127.0.0.1 --port 8000
 
 ※Blender が標準パス（`/usr/local/bin/blender`）以外にある場合は `--blender /path/to/blender` を指定してください。
 
+### 方法 C: KEITO-Mobile（ブラウザ完結・オフライン PWA）をローカル起動
+
+Python / PyTorch / Blender なしで、Node.js 22 だけで起動できます（`examples/` のプリセット糸・編み図を直接共有します）。
+
+```bash
+cd mobile
+npm install
+npm run dev
+```
+
+ブラウザで `http://localhost:5173` を開くと KEITO-Mobile が起動します。本番静的ビルド（`npm run build`）は `mobile/dist/` に完全オフライン動作する PWA（Service Worker 同梱）を出力します。
+
 ---
 
 ## CLI コマンド一覧
@@ -104,6 +123,7 @@ uv run keito serve --host 127.0.0.1 --port 8000
 | `keito render` | 物理緩和＋Blender 4.2 レンダリング（`.webp` / `.glb`）を実行 | `uv run keito render --patch examples/patches/beanie_rib_crown_hat.csv --yarn examples/yarns/variegated_autumn_dk.yaml` |
 | `keito preview` | 既存緩和キャッシュ JSON から糸の色・質感だけ高速着せ替え描画 | `uv run keito preview --cache outputs/cache/patch__yarn.json --yarn examples/yarns/wool_solid_aran_crimson.yaml` |
 | `keito batch` | 1 つの編み図に対し複数糸を一括シミュレートし比較カタログ HTML を生成 | `uv run keito batch --patch examples/patches/aran_twin_cables_14x18.csv --yarn-dir examples/yarns` |
+| `keito pdf` | 多視点 3D 画像＋1 ページ全体収めベクター JIS 編み図のレシピ PDF を生成 | `uv run keito pdf --patch examples/patches/beanie_rib_crown_hat.csv --yarn examples/yarns/variegated_autumn_dk.yaml` |
 
 ---
 
@@ -121,6 +141,7 @@ keito/
 │   ├── web/             # FastAPI アダプタ・SSE ジョブ管理・Studio フロントエンド
 │   └── cli.py           # CLI エントリポイント (`keito`)
 ├── examples/            # 同梱のサンプル編み図 (`patches/`) ＆ プリセット糸 (`yarns/`)
+├── mobile/              # ブラウザ完結・オフライン PWA 版 KEITO-Mobile (Vite + TS + Three.js + WebGPU)
 ├── library/             # ユーザーが Studio で保存するローカル領域（Git 管理対象外）
 ├── outputs/             # レンダリング・キャッシュ出力先（Git 管理対象外）
 ├── tests/               # 単体・結合テストスイート (`pytest`)

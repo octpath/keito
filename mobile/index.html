@@ -2,156 +2,134 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#141820" />
-  <title>KEITO-Mobile — ブラウザ完結 3D物理緩和編み地ビューア</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="KEITO" />
+  <meta name="description" content="ブラウザ完結・完全オフライン動作する 3D 物理緩和編み地シミュレータ ＆ JIS 編み図エディタ" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <title>KEITO-Mobile — 3D 編み地シミュレータ ＆ JIS 編み図エディタ</title>
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Top Header -->
+    <!-- Top App Header -->
     <header class="topbar">
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <div>
           <h1 class="brand-title">KEITO-Mobile</h1>
-          <p class="brand-sub">Browser-Native 3D Knit Physics Engine</p>
+          <p class="brand-sub">Offline 3D Knit Studio &amp; JIS Chart PWA</p>
         </div>
       </div>
+
+      <!-- Desktop / iPad Landscape Editor Sub-Tab Switcher (visible >= 960px) -->
+      <div class="desktop-editor-tabs seg-row" role="tablist" aria-label="編集ペイン切替">
+        <button type="button" class="seg-btn is-active" data-split-tab="chart" role="tab">📐 編み図</button>
+        <button type="button" class="seg-btn" data-split-tab="yarn" role="tab">🧶 マイ糸帳</button>
+      </div>
+
       <div class="header-actions">
-        <span id="phaseBadge" class="pill pill-phase">Phase M3: リアル毛糸シェーダー</span>
-        <button type="button" id="btnToggleDrawer" class="btn btn-ghost mobile-only" aria-expanded="true">
-          設定パネル
-        </button>
+        <button type="button" id="btnHeaderSync3D" class="btn btn-accent btn-sm" hidden>▶ 3D更新</button>
+        <span id="phaseBadge" class="pill pill-phase">準備中...</span>
       </div>
     </header>
 
-    <!-- Main Area: Collapsible Control Drawer + Full-Height 3D Viewport -->
-    <div class="main-layout">
-      <aside id="controlDrawer" class="control-drawer">
-        <section class="control-card">
-          <div class="card-title-row">
-            <label class="field-label" for="yarnSelect">毛糸プリセット</label>
-            <span id="yarnColorPreview" class="yarn-swatch" aria-hidden="true"></span>
-          </div>
-          <select id="yarnSelect" class="select-input"></select>
-          <div class="strand-preview-wrap">
-            <canvas id="strandPreviewCanvas" class="strand-preview-canvas" width="360" height="96" aria-label="1本糸リアルタイムプレビュー"></canvas>
-            <span id="strandPreviewMeta" class="strand-preview-tag mono">—</span>
-          </div>
-          <div id="yarnMeta" class="meta-line mono"></div>
-        </section>
+    <!-- Responsive Workspace:
+         < 960px : Full-height single active tab (3D / Chart / Yarn) + bottom nav
+         >= 960px: Left Pane (Chart or Yarn) + Right Pane (Always-live 3D Viewport) -->
+    <div id="workspaceRoot" class="workspace-root" data-active-mobile-tab="viewer" data-active-split-tab="chart">
+      <!-- Editor Column (Chart & Yarn panes) -->
+      <div class="editor-column">
+        <section id="paneChart" class="workspace-pane pane-chart" aria-label="JIS編み図エディタ"></section>
+        <section id="paneYarn" class="workspace-pane pane-yarn" aria-label="マイ糸帳エディタ"></section>
+      </div>
 
-        <section class="control-card">
-          <div class="card-title-row">
-            <label class="field-label" for="patchSelect">編み図プリセット</label>
-            <span id="patchDimBadge" class="pill pill-muted mono">—</span>
-          </div>
-          <select id="patchSelect" class="select-input"></select>
-          <div id="patchMeta" class="meta-line mono"></div>
-        </section>
-
-        <!-- Phase M2 Physics Solver Controls -->
-        <section class="control-card solver-card">
-          <div class="card-title-row">
-            <span class="field-label">物理緩和シミュレーション</span>
-            <span id="cacheStatusBadge" class="pill pill-muted mono">待機</span>
-          </div>
-
-          <div class="override-group">
-            <label class="sub-label" for="backendSelect">計算バックエンド</label>
-            <select id="backendSelect" class="select-input">
+      <!-- Live 3D Viewer Pane -->
+      <section id="paneViewer" class="workspace-pane pane-viewer" aria-label="3D編み地ビューア">
+        <!-- Compact Top Solver Controls Overlay Bar -->
+        <div class="viewer-hud-top">
+          <div class="viewer-hud-row">
+            <select id="backendSelect" class="select-mini" aria-label="計算バックエンド">
               <option value="auto" selected>自動 (WebGPU優先)</option>
-              <option value="webgpu">WebGPU (GPU Compute)</option>
-              <option value="cpu-worker">CPU Worker (解析勾配)</option>
+              <option value="webgpu">WebGPU</option>
+              <option value="cpu-worker">CPU Worker</option>
             </select>
-          </div>
 
-          <div class="override-group">
-            <span class="sub-label">クオリティ（反復ステップ）</span>
-            <div class="seg-row three-col" role="group" aria-label="緩和クオリティ">
-              <button type="button" id="btnQualFast" class="seg-btn" data-quality="fast">高速 (220)</button>
-              <button type="button" id="btnQualStd" class="seg-btn is-active" data-quality="standard">標準 (350)</button>
-              <button type="button" id="btnQualHigh" class="seg-btn" data-quality="high">高精細 (450)</button>
+            <div class="seg-row three-col viewer-qual-seg" role="group" aria-label="緩和クオリティ">
+              <button type="button" id="btnQualFast" class="seg-btn" data-quality="fast">高速</button>
+              <button type="button" id="btnQualStd" class="seg-btn is-active" data-quality="standard">標準</button>
+              <button type="button" id="btnQualHigh" class="seg-btn" data-quality="high">高精細</button>
             </div>
+
+            <button type="button" id="btnRelaxToggle" class="btn btn-primary btn-xs">▶ 再緩和</button>
+            <button type="button" id="btnCompareToggle" class="btn btn-xs btn-compare" disabled>初期⇄緩和</button>
           </div>
 
-          <div class="solver-action-row">
-            <button type="button" id="btnRelaxToggle" class="btn btn-primary">▶ 再緩和</button>
-            <button type="button" id="btnCompareToggle" class="btn btn-compare" disabled>
-              初期形状 ⇄ 緩和後
-            </button>
-          </div>
-
-          <div class="progress-wrap">
+          <div class="viewer-progress-row">
             <div class="progress-track">
               <div id="solverProgressFill" class="progress-fill" style="width: 0%"></div>
             </div>
-            <div id="solverProgressText" class="meta-line mono">Step 0 / 350 · — ms/step · 実測糸長 — m</div>
-          </div>
-        </section>
-
-        <section class="control-card">
-          <span class="field-label">編み方・端処理オーバーライド</span>
-          <div class="override-group">
-            <span class="sub-label">編み方</span>
-            <div class="seg-row" role="group" aria-label="編み方">
-              <button type="button" id="btnModeFlat" class="seg-btn is-active" data-mode="flat">平編み</button>
-              <button type="button" id="btnModeCircular" class="seg-btn" data-mode="circular">輪編み</button>
-            </div>
+            <div id="solverProgressText" class="meta-line mono">Step 0 / 350 · 実測糸長 — m</div>
           </div>
 
-          <div class="override-group">
-            <span class="sub-label">下端（編み始め）</span>
-            <div class="seg-row" role="group" aria-label="下端処理">
-              <button type="button" id="btnBottomOpen" class="seg-btn is-active" data-bottom="open">切りっぱなし</button>
-              <button type="button" id="btnBottomCastOn" class="seg-btn" data-bottom="cast_on">作り目</button>
-            </div>
+          <!-- Temporary Gradient 1-Cycle Preview Banner -->
+          <div id="gradCycleBanner" class="grad-cycle-banner" hidden>
+            <span id="gradCycleBannerText" class="mono"></span>
+            <button type="button" id="btnExitGradCycle" class="btn btn-xs">元の編み図へ戻る</button>
           </div>
 
-          <div class="override-group">
-            <span class="sub-label">上端（編み終わり）</span>
-            <div class="seg-row three-col" role="group" aria-label="上端処理">
-              <button type="button" id="btnTopOpen" class="seg-btn is-active" data-top="open">切りっぱなし</button>
-              <button type="button" id="btnTopBindOff" class="seg-btn" data-top="bind_off">伏せ目</button>
-              <button type="button" id="btnTopCrown" class="seg-btn" data-top="crown_gather">帽子絞り</button>
-            </div>
-          </div>
-        </section>
-
-        <div id="errorBanner" class="error-banner" hidden></div>
-      </aside>
-
-      <!-- Three.js 3D Stage -->
-      <main class="stage-wrap">
-        <div id="stageCanvasHost" class="stage-canvas-host" aria-label="3D編み地プレビュー"></div>
-
-        <!-- Floating Multi-View One-Tap Camera Switcher + Snapshot -->
-        <div id="cameraPresetBar" class="camera-bar" role="group" aria-label="カメラ視点切替">
-          <button type="button" class="cam-btn" id="camFront" data-view="front">表</button>
-          <button type="button" class="cam-btn is-active" id="camAngled" data-view="angled">斜め</button>
-          <button type="button" class="cam-btn" id="camBack" data-view="back">裏</button>
-          <button type="button" class="cam-btn" id="camTop" data-view="top" hidden>真上</button>
-          <span class="cam-sep" aria-hidden="true"></span>
-          <button type="button" class="cam-btn cam-snap-btn" id="btnSnapshot" title="現在の視点を高解像度画像として保存">📷 画像保存</button>
+          <div id="errorBanner" class="error-banner" hidden></div>
         </div>
 
-        <div class="stage-hint">ドラッグ回転 · ピンチ／ホイール拡大</div>
-      </main>
+        <!-- Three.js 3D Stage -->
+        <div class="stage-wrap">
+          <div id="stageCanvasHost" class="stage-canvas-host" aria-label="3D編み地プレビュー"></div>
+
+          <!-- Floating Multi-View One-Tap Camera Switcher + Snapshot -->
+          <div id="cameraPresetBar" class="camera-bar" role="group" aria-label="カメラ視点切替">
+            <button type="button" class="cam-btn" id="camFront" data-view="front">表</button>
+            <button type="button" class="cam-btn is-active" id="camAngled" data-view="angled">斜め</button>
+            <button type="button" class="cam-btn" id="camBack" data-view="back">裏</button>
+            <button type="button" class="cam-btn" id="camTop" data-view="top" hidden>真上</button>
+            <span class="cam-sep" aria-hidden="true"></span>
+            <button type="button" class="cam-btn cam-snap-btn" id="btnSnapshot" title="高解像度画像として保存">📷 保存</button>
+          </div>
+        </div>
+
+        <!-- Telemetry Strip -->
+        <div class="telemetry-bar mono">
+          <div class="telemetry-items">
+            <span id="telVertices">頂点: —</span>
+            <span id="telYarnLen">実測糸長: —</span>
+            <span id="telBuildMs">時間: —</span>
+          </div>
+          <div class="telemetry-badges">
+            <span id="cacheStatusBadge" class="pill pill-muted">待機</span>
+            <span id="webgpuBadge" class="pill pill-muted">WebGPU: 確認中</span>
+          </div>
+        </div>
+      </section>
     </div>
 
-    <!-- Telemetry Footer Bar -->
-    <footer class="telemetry-bar mono">
-      <div class="telemetry-items">
-        <span id="telVertices">頂点数: —</span>
-        <span id="telBuildMs">生成時間: —</span>
-        <span id="telYarnLen">実測糸長: —</span>
-        <span id="telTriangles" class="desktop-only">ポリゴン: —</span>
-      </div>
-      <div class="telemetry-badges">
-        <span id="activeBackendBadge" class="pill pill-muted">実行: 待機</span>
-        <span id="webgpuBadge" class="pill pill-muted">WebGPU: 確認中...</span>
-      </div>
-    </footer>
+    <!-- Phone / Portrait Bottom Navigation (< 960px, safe-area aware) -->
+    <nav class="bottom-nav" aria-label="メインナビゲーション">
+      <button type="button" class="bnav-btn is-active" data-mobile-tab="viewer">
+        <span class="bnav-ico">🧊</span>
+        <span class="bnav-lbl">3D ビュー</span>
+        <span id="bnavViewerDot" class="bnav-dot" hidden></span>
+      </button>
+      <button type="button" class="bnav-btn" data-mobile-tab="chart">
+        <span class="bnav-ico">📐</span>
+        <span class="bnav-lbl">編み図</span>
+      </button>
+      <button type="button" class="bnav-btn" data-mobile-tab="yarn">
+        <span class="bnav-ico">🧶</span>
+        <span class="bnav-lbl">マイ糸帳</span>
+      </button>
+    </nav>
   </div>
 
   <script type="module" src="/src/main.ts"></script>
