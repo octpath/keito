@@ -18,7 +18,7 @@
         </div>
       </div>
       <div class="header-actions">
-        <span id="phaseBadge" class="pill pill-phase">Phase M2: 物理緩和エンジン</span>
+        <span id="phaseBadge" class="pill pill-phase">Phase M3: リアル毛糸シェーダー</span>
         <button type="button" id="btnToggleDrawer" class="btn btn-ghost mobile-only" aria-expanded="true">
           設定パネル
         </button>
@@ -34,6 +34,10 @@
             <span id="yarnColorPreview" class="yarn-swatch" aria-hidden="true"></span>
           </div>
           <select id="yarnSelect" class="select-input"></select>
+          <div class="strand-preview-wrap">
+            <canvas id="strandPreviewCanvas" class="strand-preview-canvas" width="360" height="96" aria-label="1本糸リアルタイムプレビュー"></canvas>
+            <span id="strandPreviewMeta" class="strand-preview-tag mono">—</span>
+          </div>
           <div id="yarnMeta" class="meta-line mono"></div>
         </section>
 
@@ -121,12 +125,14 @@
       <main class="stage-wrap">
         <div id="stageCanvasHost" class="stage-canvas-host" aria-label="3D編み地プレビュー"></div>
 
-        <!-- Floating Multi-View One-Tap Camera Switcher -->
+        <!-- Floating Multi-View One-Tap Camera Switcher + Snapshot -->
         <div id="cameraPresetBar" class="camera-bar" role="group" aria-label="カメラ視点切替">
           <button type="button" class="cam-btn" id="camFront" data-view="front">表</button>
           <button type="button" class="cam-btn is-active" id="camAngled" data-view="angled">斜め</button>
           <button type="button" class="cam-btn" id="camBack" data-view="back">裏</button>
           <button type="button" class="cam-btn" id="camTop" data-view="top" hidden>真上</button>
+          <span class="cam-sep" aria-hidden="true"></span>
+          <button type="button" class="cam-btn cam-snap-btn" id="btnSnapshot" title="現在の視点を高解像度画像として保存">📷 画像保存</button>
         </div>
 
         <div class="stage-hint">ドラッグ回転 · ピンチ／ホイール拡大</div>

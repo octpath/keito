@@ -167,6 +167,49 @@ body {
   flex-shrink: 0;
 }
 
+.strand-preview-wrap {
+  position: relative;
+  width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #141720;
+}
+
+.strand-preview-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 360 / 96;
+}
+
+.strand-preview-tag {
+  position: absolute;
+  right: 6px;
+  top: 5px;
+  font-size: 0.64rem;
+  color: rgba(238, 242, 248, 0.72);
+  background: rgba(15, 19, 28, 0.72);
+  padding: 1px 6px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.cam-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 4px 2px;
+  background: var(--border-strong);
+}
+
+.cam-snap-btn {
+  color: #f8d8c4;
+}
+
+.cam-snap-btn:hover {
+  background: rgba(224, 132, 86, 0.22);
+}
+
 .override-group {
   display: flex;
   flex-direction: column;

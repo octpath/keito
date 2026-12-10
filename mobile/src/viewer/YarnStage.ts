@@ -1,13 +1,29 @@
 /**
- * Touch-friendly Three.js 3D viewport with multi-view camera presets and camera-synced lighting.
+ * Touch-friendly Three.js 3D viewport with:
+ * - Multi-view camera presets (Flat: 表/斜め/裏, Circular: 正面/斜め/背面/真上)
+ * - Camera-synced studio 3-point lighting (zero backlit dark sides on Back/Top)
+ * - 2-layer mohair halo compositing (`HaloRenderPipeline`) behind crisp procedural yarn
+ * - Layer-2 instanced tangent stray fibers (`BuiltFuzzFibers`)
+ * - On-demand high-resolution `captureSnapshot()` without `preserveDrawingBuffer` overhead
  */
 
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { KnittingMode } from "../core/models/patch.ts";
+import type { YarnConfig } from "../core/models/yarn.ts";
+import type { BuiltFuzzFibers } from "./fuzzFibers.ts";
+import { HaloRenderPipeline } from "./haloComposer.ts";
 import type { BuiltYarnScene } from "./yarnMeshBuilder.ts";
 
 export type CameraPresetView = "front" | "angled" | "back" | "top";
+
+export interface SnapshotOptions {
+  readonly format?: "image/png" | "image/webp";
+  readonly quality?: number;
+  readonly scale?: number;
+}
+
+const STUDIO_BG_HEX = 0x161a23;
 
 export class YarnStage {
   private readonly container: HTMLElement;
@@ -18,9 +34,11 @@ export class YarnStage {
   private readonly keyLight: THREE.DirectionalLight;
   private readonly fillLight: THREE.DirectionalLight;
   private readonly rimLight: THREE.DirectionalLight;
+  private readonly haloPipeline: HaloRenderPipeline;
   private readonly resizeObserver: ResizeObserver;
 
   private currentScene: BuiltYarnScene | null = null;
+  private currentFuzz: BuiltFuzzFibers | null = null;
   private currentMode: KnittingMode = "flat";
   private rafId = 0;
 
@@ -36,7 +54,9 @@ export class YarnStage {
   constructor(container: HTMLElement) {
     this.container = container;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color("#181c24");
+    // Keep scene.background = null and use renderer clearColor so 2-layer halo compositing
+    // is never overwritten by WebGLBackground when rendering crisp yarn body on top!
+    this.scene.background = null;
 
     const w = Math.max(container.clientWidth, 300);
     const h = Math.max(container.clientHeight, 300);
@@ -46,13 +66,19 @@ export class YarnStage {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
+      alpha: false,
       powerPreference: "high-performance",
+      preserveDrawingBuffer: false,
     });
+    this.renderer.setClearColor(STUDIO_BG_HEX, 1.0);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
+
+    this.haloPipeline = new HaloRenderPipeline();
+    this.haloPipeline.setSize(w, h);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -65,12 +91,12 @@ export class YarnStage {
     });
 
     // Studio 3-point lighting that tracks camera orientation so Back & Top never go dark
-    const hemi = new THREE.HemisphereLight(0xfaf6f0, 0x3b4252, 0.72);
+    const hemi = new THREE.HemisphereLight(0xf8f4ec, 0x333c4d, 0.78);
     this.scene.add(hemi);
 
-    this.keyLight = new THREE.DirectionalLight(0xfffaf2, 1.55);
-    this.fillLight = new THREE.DirectionalLight(0xdbe8ff, 0.62);
-    this.rimLight = new THREE.DirectionalLight(0xfff1dc, 0.58);
+    this.keyLight = new THREE.DirectionalLight(0xfff9f0, 1.72);
+    this.fillLight = new THREE.DirectionalLight(0xd4e4ff, 0.68);
+    this.rimLight = new THREE.DirectionalLight(0xffeccf, 0.76);
     this.scene.add(this.keyLight, this.fillLight, this.rimLight);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -78,7 +104,14 @@ export class YarnStage {
     this.startLoop();
   }
 
-  setYarnScene(built: BuiltYarnScene, mode: KnittingMode, initialView: CameraPresetView = "angled"): void {
+  setYarnScene(
+    built: BuiltYarnScene,
+    yarn: YarnConfig,
+    mode: KnittingMode,
+    initialView: CameraPresetView = "angled",
+    options: { fuzz?: BuiltFuzzFibers | null; preserveCamera?: boolean } = {},
+  ): void {
+    this.clearFuzz();
     if (this.currentScene) {
       this.scene.remove(this.currentScene.group);
       this.currentScene.dispose();
@@ -86,10 +119,50 @@ export class YarnStage {
     this.currentScene = built;
     this.currentMode = mode;
     this.scene.add(built.group);
-    this.controls.target.set(0, 0, 0);
-    this.controls.minDistance = Math.max(8, built.boundingRadius * 0.45);
+
+    this.haloPipeline.attachYarnMesh(built.yarnMesh, yarn);
+    if (options.fuzz) {
+      this.setFuzzFibers(options.fuzz);
+    }
+
+    this.controls.minDistance = Math.max(8, built.boundingRadius * 0.42);
     this.controls.maxDistance = Math.max(220, built.boundingRadius * 7.0);
-    this.setCameraPreset(initialView, { animate: false });
+    if (!options.preserveCamera) {
+      this.controls.target.set(0, 0, 0);
+      this.setCameraPreset(initialView, { animate: false });
+    }
+  }
+
+  setFuzzFibers(fuzz: BuiltFuzzFibers | null): void {
+    this.clearFuzz();
+    if (fuzz && this.currentScene) {
+      this.currentFuzz = fuzz;
+      this.currentScene.group.add(fuzz.mesh);
+    }
+  }
+
+  setFuzzVisible(visible: boolean): void {
+    if (this.currentFuzz) {
+      this.currentFuzz.mesh.visible = visible;
+    }
+  }
+
+  updateHaloYarn(yarn: YarnConfig): void {
+    this.haloPipeline.updateYarn(yarn);
+  }
+
+  get isHaloActive(): boolean {
+    return this.haloPipeline.isActive;
+  }
+
+  private clearFuzz(): void {
+    if (this.currentFuzz) {
+      if (this.currentScene) {
+        this.currentScene.group.remove(this.currentFuzz.mesh);
+      }
+      this.currentFuzz.dispose();
+      this.currentFuzz = null;
+    }
   }
 
   setCameraPreset(view: CameraPresetView, options: { animate?: boolean } = {}): void {
@@ -150,6 +223,51 @@ export class YarnStage {
     }
   }
 
+  /**
+   * Capture a crisp high-resolution snapshot Blob of the current view on demand
+   * (without enabling `preserveDrawingBuffer` during normal 60fps rendering).
+   */
+  async captureSnapshot(options: SnapshotOptions = {}): Promise<Blob> {
+    const format = options.format ?? "image/png";
+    const quality = options.quality ?? 0.92;
+    const scale = options.scale ?? 1.5;
+
+    const cssW = Math.max(this.container.clientWidth, 300);
+    const cssH = Math.max(this.container.clientHeight, 300);
+    const prevPr = this.renderer.getPixelRatio();
+
+    // Clamp output resolution cleanly for iOS/Android GPU memory safety
+    const maxEdge = 2160;
+    const desiredPr = Math.min(3.0, Math.max(prevPr, 1.5) * scale);
+    const capPr = Math.min(desiredPr, maxEdge / Math.max(cssW, cssH));
+    const snapPr = Math.max(1.0, capPr);
+
+    this.renderer.setPixelRatio(snapPr);
+    this.renderer.setSize(cssW, cssH, false);
+    this.haloPipeline.setSize(cssW * snapPr, cssH * snapPr);
+    this.renderFrame();
+
+    const canvas = this.renderer.domElement;
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => {
+          if (b) resolve(b);
+          else reject(new Error("スナップショット画像の生成に失敗しました。"));
+        },
+        format,
+        quality,
+      );
+    });
+
+    // Restore interactive viewport pixel ratio immediately
+    this.renderer.setPixelRatio(prevPr);
+    this.renderer.setSize(cssW, cssH, false);
+    this.haloPipeline.setSize(cssW, cssH);
+    this.renderFrame();
+
+    return blob;
+  }
+
   private syncLightsToCamera(): void {
     const camDir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
     const dist = Math.max(camDir.length(), 40);
@@ -162,21 +280,44 @@ export class YarnStage {
     right.normalize();
     const trueUp = new THREE.Vector3().crossVectors(camDir, right).normalize();
 
-    // 42° oblique key light for crisp yarn ply & stitch shadow relief from any view angle
+    // 40° oblique key light for crisp ply grooves & stitch relief from every view angle
     this.keyLight.position
       .copy(camDir)
-      .multiplyScalar(0.85 * dist)
-      .addScaledVector(right, 0.65 * dist)
-      .addScaledVector(trueUp, 0.55 * dist);
+      .multiplyScalar(0.84 * dist)
+      .addScaledVector(right, 0.64 * dist)
+      .addScaledVector(trueUp, 0.56 * dist);
     this.fillLight.position
       .copy(camDir)
-      .multiplyScalar(0.75 * dist)
-      .addScaledVector(right, -0.8 * dist)
-      .addScaledVector(trueUp, -0.15 * dist);
+      .multiplyScalar(0.76 * dist)
+      .addScaledVector(right, -0.82 * dist)
+      .addScaledVector(trueUp, -0.14 * dist);
     this.rimLight.position
       .copy(camDir)
-      .multiplyScalar(-0.75 * dist)
-      .addScaledVector(trueUp, 0.75 * dist);
+      .multiplyScalar(-0.72 * dist)
+      .addScaledVector(right, -0.22 * dist)
+      .addScaledVector(trueUp, 0.78 * dist);
+  }
+
+  private renderFrame(): void {
+    this.syncLightsToCamera();
+    if (this.haloPipeline.isActive) {
+      this.renderer.setRenderTarget(null);
+      this.renderer.autoClear = true;
+      this.renderer.setClearColor(STUDIO_BG_HEX, 1.0);
+      this.renderer.clear(true, true, false);
+      // Layer 1: Soft half-res blurred mohair halo BEHIND crisp knit body
+      this.haloPipeline.renderHaloBehind(this.renderer, this.camera);
+      // Main crisp procedural yarn + Layer 2 delicate tangent stray fibers ON TOP
+      this.renderer.autoClear = false;
+      this.renderer.clearDepth();
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.autoClear = true;
+    } else {
+      this.renderer.setRenderTarget(null);
+      this.renderer.autoClear = true;
+      this.renderer.setClearColor(STUDIO_BG_HEX, 1.0);
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   private handleResize(): void {
@@ -185,6 +326,7 @@ export class YarnStage {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.haloPipeline.setSize(w, h);
   }
 
   private startLoop(): void {
@@ -199,8 +341,7 @@ export class YarnStage {
         if (rawT >= 1) this.animActive = false;
       }
       this.controls.update();
-      this.syncLightsToCamera();
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame();
     };
     this.rafId = requestAnimationFrame(tick);
   }
@@ -209,6 +350,8 @@ export class YarnStage {
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
     this.controls.dispose();
+    this.clearFuzz();
+    this.haloPipeline.dispose();
     if (this.currentScene) {
       this.scene.remove(this.currentScene.group);
       this.currentScene.dispose();

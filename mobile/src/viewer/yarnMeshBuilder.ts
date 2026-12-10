@@ -1,6 +1,7 @@
 /**
  * High-performance Three.js yarn tube mesh builder using Parallel-Transport (Bishop) frames,
- * per-vertex slub radii, Oklab/melange/tweed/solid vertex colors, procedural ply-twist bump,
+ * physical-millimeter UVs (`uv.x = theta / 2pi`, `uv.y = visibleArcLength_mm`), per-vertex slub
+ * radii (`aYarnRadius`), centerline tangents (`aYarnTangent`), procedural PBR yarn material,
  * and zero-reallocation in-place `updatePositions()` for 60fps live relaxation animation.
  */
 
@@ -8,66 +9,38 @@ import * as THREE from "three";
 import { evaluateYarnVertexLinearRgb } from "../core/models/color.ts";
 import type { YarnConfig } from "../core/models/yarn.ts";
 import { computeVisibleArcLengthsMm, type ResampledCenterline } from "../core/topology/resample.ts";
+import {
+  createProceduralYarnMaterial,
+  type ProceduralYarnMaterial,
+} from "./yarnMaterial.ts";
 
 export interface BuiltYarnScene {
   readonly group: THREE.Group;
+  readonly yarnMesh: THREE.Mesh;
+  readonly material: ProceduralYarnMaterial;
   readonly center: THREE.Vector3;
+  readonly anchorCenter: THREE.Vector3;
   readonly size: THREE.Vector3;
   readonly boundingRadius: number;
   readonly visibleVertexCount: number;
   readonly triangleCount: number;
   /**
-   * Fast in-place update of tube `position` & `normal` buffers and bobble positions
-   * without reallocating BufferGeometry, indices, UVs, vertex colors, or materials.
+   * Fast in-place update of tube `position`, `normal`, and `aYarnTangent` buffers plus bobble
+   * positions without reallocating BufferGeometry, indices, UVs, vertex colors, or materials.
    */
   updatePositions(newPoints: Float32Array | Float64Array): void;
+  /**
+   * 0ms appearance update (color / gradient / twist / luster) without rebuilding geometry.
+   */
+  updateYarnAppearance(nextYarn: YarnConfig, currentPoints?: Float32Array | Float64Array): void;
   dispose(): void;
-}
-
-/**
- * Create a seamless procedural 2D helical ply-twist bump map for Three.js MeshStandardMaterial.
- * Uses DataTexture so geometry construction is DOM-free and directly unit-testable.
- */
-function createPlyTwistBumpTexture(yarn: YarnConfig): THREE.DataTexture {
-  const size = 256;
-  const data = new Uint8Array(size * size * 4);
-  const plies = Math.max(1, Math.min(12, yarn.surface.twist.plies));
-  const dirSign = yarn.surface.twist.direction === "Z" ? -1.0 : 1.0;
-  const twoPi = 2.0 * Math.PI;
-  for (let y = 0; y < size; y++) {
-    const v = y / size; // along yarn length (1 repeat = 1 twist pitch)
-    for (let x = 0; x < size; x++) {
-      const u = x / size; // around circumference
-      const phase = twoPi * (plies * u + dirSign * plies * v);
-      // Rounded ply ridge profile
-      const plyH = Math.pow(0.5 + 0.5 * Math.cos(phase), 0.72);
-      // Fine fibrous micro-striation along ply direction
-      const fiberPhase = twoPi * (plies * 6 * u + dirSign * plies * 6 * v);
-      const fiberH = 0.5 + 0.5 * Math.sin(fiberPhase);
-      const h = Math.max(0, Math.min(1, 0.82 * plyH + 0.18 * fiberH));
-      const val = Math.round(h * 255);
-      const p = (y * size + x) * 4;
-      data[p] = val;
-      data[p + 1] = val;
-      data[p + 2] = val;
-      data[p + 3] = 255;
-    }
-  }
-  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.needsUpdate = true;
-  return tex;
 }
 
 /**
  * Extract contiguous visible vertex runs (`isDummy === 0`).
  * Falls back to full centerline if no vertices are non-dummy.
  */
-function extractVisibleRuns(isDummy: Uint8Array): Array<[number, number]> {
+export function extractVisibleRuns(isDummy: Uint8Array): Array<[number, number]> {
   const n = isDummy.length;
   const runs: Array<[number, number]> = [];
   let start = -1;
@@ -126,9 +99,10 @@ function computeVisibleBounds(
 }
 
 /**
- * Fill `positions` and `normals` buffers in-place along all visible runs using Bishop frames.
+ * Fill `positions`, `normals`, and `tangents` buffers in-place along all visible runs
+ * using Parallel-Transport (Bishop) frames.
  */
-function writeTubePositionsAndNormals(
+function writeTubeGeometryInPlace(
   pts: Float32Array | Float64Array,
   radii: Float64Array,
   runs: Array<[number, number]>,
@@ -140,6 +114,7 @@ function writeTubePositionsAndNormals(
   cz: number,
   positions: Float32Array,
   normals: Float32Array,
+  tangents: Float32Array,
 ): void {
   let vOffset = 0;
 
@@ -234,6 +209,10 @@ function writeTubePositionsAndNormals(
         normals[v3 + 1] = rny;
         normals[v3 + 2] = rnz;
 
+        tangents[v3] = tx;
+        tangents[v3 + 1] = ty;
+        tangents[v3 + 2] = tz;
+
         vOffset++;
       }
     }
@@ -255,24 +234,20 @@ export function buildYarnMesh(
   const radii = resampled.radiiMm;
   const runs = extractVisibleRuns(resampled.isDummy);
 
-  // Recompute visible arc length if overridePositions provided so gradient colors match relaxed yarn length
-  let visArc: Float64Array;
-  if (options.overridePositions) {
-    const pts64 =
-      options.overridePositions instanceof Float64Array
-        ? options.overridePositions
-        : Float64Array.from(options.overridePositions);
-    visArc = computeVisibleArcLengthsMm(pts64, resampled.isDummy);
-  } else {
-    visArc = resampled.visibleArcLengths;
-  }
+  const computeArcForPoints = (curPts: Float32Array | Float64Array): Float64Array => {
+    if (curPts === resampled.points) return resampled.visibleArcLengths;
+    const pts64 = curPts instanceof Float64Array ? curPts : Float64Array.from(curPts);
+    return computeVisibleArcLengthsMm(pts64, resampled.isDummy);
+  };
+
+  let visArc = computeArcForPoints(pts);
 
   const center = new THREE.Vector3();
   const size = new THREE.Vector3();
   const visibleVertexCount = computeVisibleBounds(pts, runs, center, size);
 
   const twistPitch = Math.max(2.0, yarn.surface.twist.pitch_mm);
-  const centerlineColors = evaluateYarnVertexLinearRgb(visArc, yarn.color, twistPitch);
+  let centerlineColors = evaluateYarnVertexLinearRgb(visArc, yarn.color, twistPitch);
 
   let totalVerts = 0;
   let totalIndices = 0;
@@ -284,6 +259,8 @@ export function buildYarnMesh(
 
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
+  const tangents = new Float32Array(totalVerts * 3);
+  const yarnRadii = new Float32Array(totalVerts);
   const uvs = new Float32Array(totalVerts * 2);
   const colors = new Float32Array(totalVerts * 3);
   const indices = new Uint32Array(totalIndices);
@@ -296,7 +273,7 @@ export function buildYarnMesh(
     sinTable[j] = Math.sin(a);
   }
 
-  writeTubePositionsAndNormals(
+  writeTubeGeometryInPlace(
     pts,
     radii,
     runs,
@@ -308,33 +285,44 @@ export function buildYarnMesh(
     center.z,
     positions,
     normals,
+    tangents,
   );
 
-  // Populate static UVs, vertex colors, and triangle indices once
-  let vOffset = 0;
+  // Populate physical-mm UVs (`uv.x = theta/2pi`, `uv.y = arcLength_mm`), radii, vertex colors, indices
+  const writeVertexColorsAndUv = (arc: Float64Array, cCols: Float32Array) => {
+    let vOff = 0;
+    for (const [rStart, rEnd] of runs) {
+      const runLen = rEnd - rStart + 1;
+      for (let k = 0; k < runLen; k++) {
+        const idx = rStart + k;
+        const sMm = arc[idx];
+        const rad = radii[idx];
+        const cr = cCols[idx * 3];
+        const cg = cCols[idx * 3 + 1];
+        const cb = cCols[idx * 3 + 2];
+
+        for (let j = 0; j < ringStride; j++) {
+          const v3 = vOff * 3;
+          const v2 = vOff * 2;
+          uvs[v2] = j / radialSegs;
+          uvs[v2 + 1] = sMm;
+          yarnRadii[vOff] = rad;
+          colors[v3] = cr;
+          colors[v3 + 1] = cg;
+          colors[v3 + 2] = cb;
+          vOff++;
+        }
+      }
+    }
+  };
+
+  writeVertexColorsAndUv(visArc, centerlineColors);
+
+  let baseVAcc = 0;
   let iOffset = 0;
   for (const [rStart, rEnd] of runs) {
     const runLen = rEnd - rStart + 1;
-    const baseV = vOffset;
-    for (let k = 0; k < runLen; k++) {
-      const idx = rStart + k;
-      const vCoord = visArc[idx] / twistPitch;
-      const cr = centerlineColors[idx * 3];
-      const cg = centerlineColors[idx * 3 + 1];
-      const cb = centerlineColors[idx * 3 + 2];
-
-      for (let j = 0; j < ringStride; j++) {
-        const v3 = vOffset * 3;
-        const v2 = vOffset * 2;
-        uvs[v2] = j / radialSegs;
-        uvs[v2 + 1] = vCoord;
-        colors[v3] = cr;
-        colors[v3 + 1] = cg;
-        colors[v3 + 2] = cb;
-        vOffset++;
-      }
-    }
-
+    const baseV = baseVAcc;
     for (let k = 0; k < runLen - 1; k++) {
       const rowA = baseV + k * ringStride;
       const rowB = baseV + (k + 1) * ringStride;
@@ -351,29 +339,29 @@ export function buildYarnMesh(
         indices[iOffset++] = d;
       }
     }
+    baseVAcc += runLen * ringStride;
   }
 
   const posAttr = new THREE.BufferAttribute(positions, 3);
   posAttr.setUsage(THREE.DynamicDrawUsage);
   const normAttr = new THREE.BufferAttribute(normals, 3);
   normAttr.setUsage(THREE.DynamicDrawUsage);
+  const tangAttr = new THREE.BufferAttribute(tangents, 3);
+  tangAttr.setUsage(THREE.DynamicDrawUsage);
+  const uvAttr = new THREE.BufferAttribute(uvs, 2);
+  const colAttr = new THREE.BufferAttribute(colors, 3);
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", posAttr);
   geometry.setAttribute("normal", normAttr);
-  geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute("aYarnTangent", tangAttr);
+  geometry.setAttribute("aYarnRadius", new THREE.BufferAttribute(yarnRadii, 1));
+  geometry.setAttribute("uv", uvAttr);
+  geometry.setAttribute("color", colAttr);
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingSphere();
 
-  const bumpTex = createPlyTwistBumpTexture(yarn);
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: Math.max(0.35, Math.min(0.96, yarn.surface.luster.roughness)),
-    metalness: 0.0,
-    bumpMap: bumpTex,
-    bumpScale: 0.22 * yarn.surface.twist.definition * yarn.thickness.radius_mm,
-  });
+  const material = createProceduralYarnMaterial(yarn);
 
   const group = new THREE.Group();
   const yarnMesh = new THREE.Mesh(geometry, material);
@@ -383,7 +371,12 @@ export function buildYarnMesh(
   // Track bobble meshes + their constituent vertex indices for live in-place repositioning
   const extraGeos: THREE.BufferGeometry[] = [];
   const extraMats: THREE.Material[] = [];
-  const bobbleBindings: Array<{ mesh: THREE.Mesh; vertexIndices: number[]; fallbackPos: readonly [number, number, number] }> = [];
+  const bobbleBindings: Array<{
+    mesh: THREE.Mesh;
+    vertexIndices: number[];
+    fallbackPos: readonly [number, number, number];
+  }> = [];
+  let bobbleMat: THREE.MeshPhysicalMaterial | null = null;
 
   if (resampled.bobbleMarkers.length > 0) {
     const bobbleGeo = new THREE.SphereGeometry(yarn.thickness.radius_mm * 2.15, 16, 12);
@@ -394,11 +387,12 @@ export function buildYarnMesh(
       centerlineColors[2],
       THREE.LinearSRGBColorSpace,
     );
-    const bobbleMat = new THREE.MeshStandardMaterial({
+    bobbleMat = new THREE.MeshPhysicalMaterial({
       color: firstCol,
       roughness: Math.max(0.45, yarn.surface.luster.roughness),
-      bumpMap: bumpTex,
-      bumpScale: 0.16 * yarn.thickness.radius_mm,
+      sheen: Math.max(0.08, 0.2 + 0.8 * yarn.surface.luster.sheen),
+      sheenRoughness: 0.72,
+      sheenColor: firstCol.clone().lerp(new THREE.Color(1, 1, 1), 0.24),
     });
     extraMats.push(bobbleMat);
 
@@ -450,41 +444,65 @@ export function buildYarnMesh(
   );
 
   // Anchor the initial center so live animation doesn't jitter the camera framing
-  const anchorCenterX = center.x;
-  const anchorCenterY = center.y;
-  const anchorCenterZ = center.z;
+  const anchorCenter = center.clone();
 
   return {
     group,
+    yarnMesh,
+    material,
     center,
+    anchorCenter,
     size,
     boundingRadius,
     visibleVertexCount,
     triangleCount: Math.floor(totalIndices / 3),
     updatePositions(newPoints: Float32Array | Float64Array) {
       if (newPoints.length !== resampled.numPoints * 3) return;
-      writeTubePositionsAndNormals(
+      writeTubeGeometryInPlace(
         newPoints,
         radii,
         runs,
         ringStride,
         cosTable,
         sinTable,
-        anchorCenterX,
-        anchorCenterY,
-        anchorCenterZ,
+        anchorCenter.x,
+        anchorCenter.y,
+        anchorCenter.z,
         positions,
         normals,
+        tangents,
       );
       posAttr.needsUpdate = true;
       normAttr.needsUpdate = true;
-      updateBobbles(newPoints, anchorCenterX, anchorCenterY, anchorCenterZ);
+      tangAttr.needsUpdate = true;
+      updateBobbles(newPoints, anchorCenter.x, anchorCenter.y, anchorCenter.z);
       geometry.computeBoundingSphere();
+    },
+    updateYarnAppearance(nextYarn: YarnConfig, currentPoints?: Float32Array | Float64Array) {
+      material.updateYarn(nextYarn);
+      if (currentPoints) {
+        visArc = computeArcForPoints(currentPoints);
+      }
+      const nextPitch = Math.max(2.0, nextYarn.surface.twist.pitch_mm);
+      centerlineColors = evaluateYarnVertexLinearRgb(visArc, nextYarn.color, nextPitch);
+      writeVertexColorsAndUv(visArc, centerlineColors);
+      uvAttr.needsUpdate = true;
+      colAttr.needsUpdate = true;
+      if (bobbleMat) {
+        const c0 = new THREE.Color().setRGB(
+          centerlineColors[0],
+          centerlineColors[1],
+          centerlineColors[2],
+          THREE.LinearSRGBColorSpace,
+        );
+        bobbleMat.color.copy(c0);
+        bobbleMat.sheenColor.copy(c0).lerp(new THREE.Color(1, 1, 1), 0.24);
+        bobbleMat.roughness = Math.max(0.45, nextYarn.surface.luster.roughness);
+      }
     },
     dispose() {
       geometry.dispose();
       material.dispose();
-      bumpTex.dispose();
       for (const g of extraGeos) g.dispose();
       for (const m of extraMats) m.dispose();
     },
