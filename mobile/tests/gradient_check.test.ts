@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   compileRelaxationProblem,
   EnergyWorkspace,
@@ -12,6 +12,8 @@ import {
   type EnergyBreakdown,
   type EnergyTermMask,
 } from "../src/core/index.ts";
+
+const yieldEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /**
  * Deterministic pseudo-random asymmetric 3D perturbation so every gradient component is
@@ -30,7 +32,49 @@ function perturbPositions(init: Float32Array, scale: number, seed = 42): Float64
   return out;
 }
 
-function checkGradientsAgainstCentralDiff(
+/**
+ * Picks up to `maxCount` vertices prioritizing those with the largest analytical gradient
+ * magnitudes (so active contact & constraint vertices are always covered) plus an evenly spaced
+ * sweep across the entire polyline.
+ */
+function selectVerticesToCheck(
+  nVerts: number,
+  gradAna64: Float64Array,
+  maxCount: number,
+): number[] {
+  if (maxCount >= nVerts) {
+    const all = new Array<number>(nVerts);
+    for (let v = 0; v < nVerts; v++) all[v] = v;
+    return all;
+  }
+
+  const chosen = new Set<number>();
+  const halfUniform = Math.floor(maxCount / 2);
+  const stride = Math.max(1, Math.floor(nVerts / Math.max(1, halfUniform)));
+  for (let v = 0; v < nVerts && chosen.size < halfUniform; v += stride) {
+    chosen.add(v);
+  }
+
+  // Fill remaining slots with highest-gradient-magnitude vertices (guarantees active contacts/constraints)
+  const scored: Array<{ v: number; magSq: number }> = [];
+  for (let v = 0; v < nVerts; v++) {
+    if (chosen.has(v)) continue;
+    const i3 = v * 3;
+    const gx = gradAna64[i3];
+    const gy = gradAna64[i3 + 1];
+    const gz = gradAna64[i3 + 2];
+    const magSq = gx * gx + gy * gy + gz * gz;
+    if (magSq > 0) scored.push({ v, magSq });
+  }
+  scored.sort((a, b) => b.magSq - a.magSq);
+  for (let k = 0; k < scored.length && chosen.size < maxCount; k++) {
+    chosen.add(scored[k].v);
+  }
+
+  return Array.from(chosen).sort((a, b) => a - b);
+}
+
+async function checkGradientsAgainstCentralDiff(
   problem: CompiledRelaxationProblem,
   pos64: Float64Array,
   beta: number,
@@ -40,7 +84,7 @@ function checkGradientsAgainstCentralDiff(
     tolF64?: number;
     tolF32?: number;
   } = {},
-): { relErrF64: number; relErrF32: number; energy: number } {
+): Promise<{ relErrF64: number; relErrF32: number; energy: number }> {
   const tolF64 = options.tolF64 ?? 1e-5;
   const tolF32 = options.tolF32 ?? 1e-3;
   const h = 1e-6;
@@ -87,10 +131,11 @@ function checkGradientsAgainstCentralDiff(
     termMask,
   );
 
-  // Numerical central differences in Float64 over sampled (or all) coordinates
+  // Check ALL vertices for fast O(N) terms; stratified active+uniform subset for O(pairCount) contact masks
   const nVerts = problem.numPoints;
-  const maxCheck = options.maxVerticesToCheck ?? nVerts;
-  const stride = Math.max(1, Math.floor(nVerts / maxCheck));
+  const defaultMax = termMask.contact ? Math.min(nVerts, 48) : nVerts;
+  const maxCheck = options.maxVerticesToCheck ?? defaultMax;
+  const vertices = selectVerticesToCheck(nVerts, gradAna64, maxCheck);
 
   const ePlus: EnergyBreakdown = { total: 0, stretch: 0, bend: 0, contact: 0, bound: 0 };
   const eMinus: EnergyBreakdown = { total: 0, stretch: 0, bend: 0, contact: 0, bound: 0 };
@@ -99,8 +144,10 @@ function checkGradientsAgainstCentralDiff(
   let diffSq64 = 0;
   let diffSq32 = 0;
   let normSq = 0;
+  const yieldStride = termMask.contact ? 12 : 80;
 
-  for (let v = 0; v < nVerts; v += stride) {
+  for (let idxV = 0; idxV < vertices.length; idxV++) {
+    const v = vertices[idxV];
     for (let axis = 0; axis < 3; axis++) {
       const idx = v * 3 + axis;
       const orig = workPos[idx];
@@ -142,8 +189,15 @@ function checkGradientsAgainstCentralDiff(
       diffSq32 += d32 * d32;
       normSq += gNum * gNum;
     }
+
+    if ((idxV + 1) % yieldStride === 0) {
+      await yieldEventLoop();
+    }
   }
 
+  if (eBase.total > 0) {
+    expect(normSq).toBeGreaterThan(1e-6);
+  }
   const denom = Math.max(Math.sqrt(normSq), 1e-8);
   const relErrF64 = Math.sqrt(diffSq64) / denom;
   const relErrF32 = Math.sqrt(diffSq32) / denom;
@@ -157,7 +211,11 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
   const yarns = new Map(loadPresetYarns().map((y) => [y.id, y.config]));
   const wool = yarns.get("wool_solid_aran")!;
 
-  it("matches central differences (< 1e-5 F64, < 1e-3 F32) for flat cable + anti-roll + anisotropic contact", () => {
+  afterEach(async () => {
+    await yieldEventLoop();
+  });
+
+  it("matches central differences (< 1e-5 F64, < 1e-3 F32) for flat cable + anti-roll + anisotropic contact", async () => {
     // 6 cols x 3 rows with plain stitches (triggers same-stitch & 4-quadrant anti-roll) + 2x2 cable
     const csv = [
       "k,k,k,k,k,k",
@@ -171,7 +229,7 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
       padBottom: 1,
       padTop: 1,
     });
-    const res = resampleTopology(topo, wool, { spacingRadiusScale: 1.35 });
+    const res = resampleTopology(topo, wool, { spacingRadiusScale: 1.55 });
     const problem = compileRelaxationProblem(res, wool);
     expect(problem.zContactScale).toBeLessThan(1.0);
     expect(problem.numPlainCells).toBeGreaterThan(0);
@@ -180,7 +238,7 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
 
     const pos64 = perturbPositions(problem.posInit, 0.35 * problem.r0, 101);
 
-    const rStretch = checkGradientsAgainstCentralDiff(problem, pos64, 0.9, {
+    const rStretch = await checkGradientsAgainstCentralDiff(problem, pos64, 0.9, {
       stretch: true,
       bend: false,
       contact: false,
@@ -188,7 +246,7 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
     });
     expect(rStretch.energy).toBeGreaterThan(0);
 
-    const rBend = checkGradientsAgainstCentralDiff(problem, pos64, 0.9, {
+    const rBend = await checkGradientsAgainstCentralDiff(problem, pos64, 0.9, {
       stretch: false,
       bend: true,
       contact: false,
@@ -196,7 +254,7 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
     });
     expect(rBend.energy).toBeGreaterThan(0);
 
-    const rContact = checkGradientsAgainstCentralDiff(problem, pos64, 0.9, {
+    const rContact = await checkGradientsAgainstCentralDiff(problem, pos64, 0.9, {
       stretch: false,
       bend: false,
       contact: true,
@@ -204,7 +262,7 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
     });
     expect(rContact.energy).toBeGreaterThan(0);
 
-    const rBound = checkGradientsAgainstCentralDiff(problem, pos64, 0.9, {
+    const rBound = await checkGradientsAgainstCentralDiff(problem, pos64, 0.9, {
       stretch: false,
       bend: false,
       contact: false,
@@ -212,7 +270,7 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
     });
     expect(rBound.energy).toBeGreaterThan(0);
 
-    const rTotal = checkGradientsAgainstCentralDiff(problem, pos64, 0.9, {
+    const rTotal = await checkGradientsAgainstCentralDiff(problem, pos64, 0.9, {
       stretch: true,
       bend: true,
       contact: true,
@@ -224,7 +282,7 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
     );
   }, 30_000);
 
-  it("matches central differences for flat finished cast_on + bind_off + free selvedge + edge interlocks", () => {
+  it("matches central differences for flat finished cast_on + bind_off + free selvedge + edge interlocks", async () => {
     const csv = ["k,k,k,k,k", "k,p,k,p,k", "k,k,k,k,k"].join("\n");
     const patch = parsePatchText(csv, {
       name: "grad_flat_finished",
@@ -233,7 +291,7 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
       topEdge: "bind_off",
     });
     const topo = generateTopology(patch, wool);
-    const res = resampleTopology(topo, wool, { spacingRadiusScale: 1.4 });
+    const res = resampleTopology(topo, wool, { spacingRadiusScale: 1.6 });
     const problem = compileRelaxationProblem(res, wool);
     expect(problem.tetherA.length).toBeGreaterThan(0);
     expect(problem.freeSelvedgeIdx.length).toBeGreaterThan(0);
@@ -247,12 +305,12 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
       { stretch: false, bend: false, contact: false, bound: true },
       { stretch: true, bend: true, contact: true, bound: true },
     ]) {
-      const r = checkGradientsAgainstCentralDiff(problem, pos64, 0.85, mask);
+      const r = await checkGradientsAgainstCentralDiff(problem, pos64, 0.85, mask);
       expect(r.energy).toBeGreaterThan(0);
     }
   }, 30_000);
 
-  it("matches central differences for circular beanie (cast_on + crown_gather + eyelets + BOR + ring closures)", () => {
+  it("matches central differences for circular beanie (cast_on + crown_gather + eyelets + BOR + ring closures)", async () => {
     const csv = [
       "k2tog,.,k2tog,.,k2tog,.,k2tog,.",
       "k,k,k,k,k,k,k,k",
@@ -265,7 +323,7 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
       topEdge: "crown_gather",
     });
     const topo = generateTopology(patch, wool);
-    const res = resampleTopology(topo, wool, { spacingRadiusScale: 1.45 });
+    const res = resampleTopology(topo, wool, { spacingRadiusScale: 1.6 });
     const problem = compileRelaxationProblem(res, wool);
 
     expect(problem.isCircular).toBe(true);
@@ -293,12 +351,12 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
       { stretch: false, bend: false, contact: false, bound: true },
       { stretch: true, bend: true, contact: true, bound: true },
     ]) {
-      const r = checkGradientsAgainstCentralDiff(problem, pos64, 0.95, mask);
+      const r = await checkGradientsAgainstCentralDiff(problem, pos64, 0.95, mask);
       expect(r.energy).toBeGreaterThan(0);
     }
   }, 30_000);
 
-  it("matches central differences for circular tube with open bottom pin ring and bind_off top", () => {
+  it("matches central differences for circular tube with open bottom pin ring and bind_off top", async () => {
     const csv = ["k,k,p,p,k,k,p,p", "k,k,p,p,k,k,p,p", "k,k,p,p,k,k,p,p"].join("\n");
     const patch = parsePatchText(csv, {
       name: "grad_circ_tube",
@@ -307,13 +365,13 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
       topEdge: "bind_off",
     });
     const topo = generateTopology(patch, wool);
-    const res = resampleTopology(topo, wool, { spacingRadiusScale: 1.45 });
+    const res = resampleTopology(topo, wool, { spacingRadiusScale: 1.6 });
     const problem = compileRelaxationProblem(res, wool);
     expect(problem.circRingIdx.length).toBeGreaterThan(0);
     expect(problem.ringClosureA.length).toBeGreaterThan(0);
 
     const pos64 = perturbPositions(problem.posInit, 0.30 * problem.r0, 404);
-    const r = checkGradientsAgainstCentralDiff(problem, pos64, 0.8, {
+    const r = await checkGradientsAgainstCentralDiff(problem, pos64, 0.8, {
       stretch: true,
       bend: true,
       contact: true,

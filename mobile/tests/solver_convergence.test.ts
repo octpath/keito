@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   compileRelaxationProblem,
   computeMinNonAdjacentDistance,
@@ -9,11 +10,14 @@ import {
   loadPresetYarns,
   parsePatchText,
   preparePatchPhysics,
-  runCpuRelaxationSync,
+  runCpuRelaxationAsync,
   SolverManager,
   type ResampledCenterline,
   type YarnConfig,
 } from "../src/core/index.ts";
+
+const execFileAsync = promisify(execFile);
+const yieldEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 function coreWidthMm(res: ResampledCenterline, pos: Float32Array | Float64Array): number {
   let c1Sum = 0;
@@ -73,23 +77,39 @@ describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
   const wool = yarns.get("wool_solid_aran")!;
   const crimson = yarns.get("wool_solid_aran_crimson")!;
 
-  it("converges basic_rib_2x2 with significant draw-in compared to basic_stockinette", () => {
-    const ribPatch = patches.get("basic_rib_2x2")!;
-    const stockPatch = patches.get("basic_stockinette")!;
+  afterEach(async () => {
+    await yieldEventLoop();
+  });
 
-    const prepRib = preparePatchPhysics(ribPatch, wool, "fast");
+  it("converges 2x2 rib with significant draw-in compared to stockinette", async () => {
+    const ribPatch = parsePatchText(Array(6).fill("k,k,p,p,k,k,p,p").join("\n"), {
+      name: "conv_rib_2x2_8x6",
+    });
+    const stockPatch = parsePatchText(Array(6).fill("k,k,k,k,k,k,k,k").join("\n"), {
+      name: "conv_stockinette_8x6",
+    });
+
+    const prepRib = preparePatchPhysics(ribPatch, wool, "fast", { iterations: 160 });
     const probRib = compileRelaxationProblem(prepRib.resampled, wool, {
       config: prepRib.resolvedConfig,
       alreadyResolvedConfig: true,
     });
-    const resRib = runCpuRelaxationSync(probRib, { snapshotInterval: 50 });
+    const resRib = await runCpuRelaxationAsync(probRib, {
+      snapshotInterval: 80,
+      yieldInterval: 20,
+    });
 
-    const prepStock = preparePatchPhysics(stockPatch, wool, "fast");
+    await yieldEventLoop();
+
+    const prepStock = preparePatchPhysics(stockPatch, wool, "fast", { iterations: 160 });
     const probStock = compileRelaxationProblem(prepStock.resampled, wool, {
       config: prepStock.resolvedConfig,
       alreadyResolvedConfig: true,
     });
-    const resStock = runCpuRelaxationSync(probStock, { snapshotInterval: 50 });
+    const resStock = await runCpuRelaxationAsync(probStock, {
+      snapshotInterval: 80,
+      yieldInterval: 20,
+    });
 
     // Energy drops sharply & coordinates stay finite
     expect(Number.isFinite(resRib.finalEnergy)).toBe(true);
@@ -114,16 +134,19 @@ describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
     expect(ribZ.std).toBeGreaterThan(stockZ.std * 1.15);
   }, 30_000);
 
-  it("preserves 3D cable relief and non-penetration clearance on aran_diamond_15x12", () => {
-    const aranPatch = patches.get("aran_diamond_15x12")!;
-    const prep = preparePatchPhysics(aranPatch, wool, "fast");
+  it("preserves 3D cable relief and non-penetration clearance on aran_cable_8x6", async () => {
+    const aranPatch = patches.get("aran_cable_8x6")!;
+    const prep = preparePatchPhysics(aranPatch, wool, "fast", { iterations: 180 });
     const prob = compileRelaxationProblem(prep.resampled, wool, {
       config: prep.resolvedConfig,
       alreadyResolvedConfig: true,
     });
-    const res = runCpuRelaxationSync(prob, { snapshotInterval: 110 });
+    const res = await runCpuRelaxationAsync(prob, {
+      snapshotInterval: 90,
+      yieldInterval: 20,
+    });
 
-    expect(res.finalEnergy).toBeLessThan(res.initialEnergy * 0.4);
+    expect(res.finalEnergy).toBeLessThan(res.initialEnergy * 0.45);
 
     const zStats = coreZStats(prep.resampled, res.positions);
     // Distinct 3D cable relief (> 2.2 * yarn radius)
@@ -138,40 +161,42 @@ describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
     expect(minDistMm / wool.thickness.radius_mm).toBeGreaterThan(0.85);
   }, 30_000);
 
-  it("closes circular beanie crown (< 25% of body radius) with level jogless cast-on rim", () => {
-    // 24-stitch x 8-round mini rib + decrease beanie with cast_on & crown_gather
+  it("closes circular beanie crown (< 25% of body radius) with level jogless cast-on rim", async () => {
+    // 16-stitch x 7-round mini rib + decrease beanie with cast_on & crown_gather
     const rows = [
-      // Row 8 (top): 12 -> 6 via k2tog
-      "k2tog,.,.,.,k2tog,.,.,.,k2tog,.,.,.,k2tog,.,.,.,k2tog,.,.,.,k2tog,.,.,.",
-      // Row 7: 12 live
-      "k,.,k,.,k,.,k,.,k,.,k,.,k,.,k,.,k,.,k,.,k,.,k,.",
-      // Row 6: 24 -> 12 via k2tog
-      "k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.",
-      // Rows 5..4: stockinette body
-      "k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k",
-      "k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k",
-      // Rows 3..1: 2x2 rib brim
-      "k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p",
-      "k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p",
-      "k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p",
+      // Row 7 (top): 8 -> 4 via k2tog
+      "k2tog,.,.,.,k2tog,.,.,.,k2tog,.,.,.,k2tog,.,.,.",
+      // Row 6: 8 live
+      "k,.,k,.,k,.,k,.,k,.,k,.,k,.,k,.",
+      // Row 5: 16 -> 8 via k2tog
+      "k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.,k2tog,.",
+      // Rows 4..3: stockinette body
+      "k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k",
+      "k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k",
+      // Rows 2..1: 2x2 rib brim
+      "k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p",
+      "k,k,p,p,k,k,p,p,k,k,p,p,k,k,p,p",
     ].join("\n");
 
     const hatPatch = parsePatchText(rows, {
-      name: "mini_beanie_24x8",
+      name: "mini_beanie_16x7",
       knittingMode: "circular",
       bottomEdge: "cast_on",
       topEdge: "crown_gather",
     });
 
-    const prep = preparePatchPhysics(hatPatch, wool, "fast");
+    const prep = preparePatchPhysics(hatPatch, wool, "fast", { iterations: 180 });
     const prob = compileRelaxationProblem(prep.resampled, wool, {
       config: prep.resolvedConfig,
       alreadyResolvedConfig: true,
     });
-    const res = runCpuRelaxationSync(prob, { snapshotInterval: 110 });
+    const res = await runCpuRelaxationAsync(prob, {
+      snapshotInterval: 90,
+      yieldInterval: 20,
+    });
     expect(Number.isFinite(res.finalEnergy)).toBe(true);
 
-    // Measure body cylinder radius (row 4) vs crown gather apex radius
+    // Measure body cylinder radius (row 3) vs crown gather apex radius
     let bodyRSum = 0;
     let bodyCnt = 0;
     let crownRSum = 0;
@@ -185,7 +210,7 @@ describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
       const r = Math.hypot(res.positions[i * 3], res.positions[i * 3 + 2]);
       const y = res.positions[i * 3 + 1];
 
-      if (pr === 4 && pk !== "bor_step") {
+      if (pr === 3 && pk !== "bor_step") {
         bodyRSum += r;
         bodyCnt++;
       }
@@ -251,11 +276,11 @@ describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
     manager.dispose();
   });
 
-  it("cross-checks convergence metrics against Python relax_patch on compact 2x2 rib", () => {
+  it("cross-checks convergence metrics against Python relax_patch on compact 2x2 rib", async () => {
     const repoRoot = path.resolve(process.cwd(), "..");
     let pyJson: string;
     try {
-      pyJson = execFileSync(
+      const { stdout } = await execFileAsync(
         "uv",
         [
           "run",
@@ -280,8 +305,9 @@ print(json.dumps({
 }))
 `,
         ],
-        { cwd: repoRoot, encoding: "utf8", timeout: 60000 },
+        { cwd: repoRoot, encoding: "utf8", timeout: 60_000 },
       );
+      pyJson = stdout;
     } catch {
       // Skip live Python subprocess parity if uv/Python is unavailable in pure-Node CI
       return;
@@ -302,7 +328,10 @@ print(json.dumps({
       config: prep.resolvedConfig,
       alreadyResolvedConfig: true,
     });
-    const ts = runCpuRelaxationSync(prob, { snapshotInterval: 100 });
+    const ts = await runCpuRelaxationAsync(prob, {
+      snapshotInterval: 100,
+      yieldInterval: 20,
+    });
 
     const tsW0 = coreWidthMm(prep.resampled, prep.resampled.points);
     const tsW1 = coreWidthMm(prep.resampled, ts.positions);

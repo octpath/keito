@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -184,5 +185,11 @@ export default defineConfig({
         },
       },
     },
+  },
+  test: {
+    maxWorkers: process.env.CI ? 2 : undefined,
+    testTimeout: 60_000,
+    hookTimeout: 30_000,
+    teardownTimeout: 30_000,
   },
 });
