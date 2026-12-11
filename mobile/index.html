@@ -84,16 +84,30 @@
           <div id="errorBanner" class="error-banner" hidden></div>
         </div>
 
-        <!-- Three.js 3D Stage -->
+        <!-- Three.js 3D Stage & Studio Still Viewer -->
         <div class="stage-wrap">
           <div id="stageCanvasHost" class="stage-canvas-host" aria-label="3D編み地プレビュー"></div>
 
-          <!-- Floating Multi-View One-Tap Camera Switcher + Snapshot -->
-          <div id="cameraPresetBar" class="camera-bar" role="group" aria-label="カメラ視点切替">
-            <button type="button" class="cam-btn" id="camFront" data-view="front">表</button>
-            <button type="button" class="cam-btn is-active" id="camAngled" data-view="angled">斜め</button>
+          <!-- Non-Rotating Multi-Light Soft-Shadow Still Overlay (Default after relaxation) -->
+          <div id="stillViewerLayer" class="still-viewer-layer" hidden>
+            <div id="stillSingleWrap" class="still-single-wrap">
+              <img id="stillSingleImg" class="still-single-img" alt="編み地 静止プレビュー" />
+              <div id="stillModeHint" class="still-mode-hint">表 · 静止表示（誤回転なし）</div>
+            </div>
+            <div id="stillGalleryGrid" class="still-gallery-grid" hidden></div>
+            <div id="stillBusyBadge" class="still-busy-badge mono" hidden>ソフトシャドウ描画中...</div>
+          </div>
+
+          <!-- Floating Studio-Like Still/3D & Multi-View Switcher + Snapshot -->
+          <div id="cameraPresetBar" class="camera-bar" role="group" aria-label="表示モード・視点切替">
+            <button type="button" class="cam-btn cam-mode-btn is-active" id="modeStillBtn" data-stage-mode="still" title="誤回転しないソフトシャドウ静止表示">🖼 静止</button>
+            <button type="button" class="cam-btn cam-mode-btn" id="mode3DBtn" data-stage-mode="3d" title="360°自由に回転できる3D操作モード">🧊 3D</button>
+            <span class="cam-sep" aria-hidden="true"></span>
+            <button type="button" class="cam-btn is-active" id="camFront" data-view="front">表</button>
+            <button type="button" class="cam-btn" id="camAngled" data-view="angled">斜め</button>
             <button type="button" class="cam-btn" id="camBack" data-view="back">裏</button>
             <button type="button" class="cam-btn" id="camTop" data-view="top" hidden>真上</button>
+            <button type="button" class="cam-btn" id="camGallery" data-view="gallery">一覧</button>
             <span class="cam-sep" aria-hidden="true"></span>
             <button type="button" class="cam-btn cam-snap-btn" id="btnSnapshot" title="高解像度画像として保存">📷 保存</button>
           </div>

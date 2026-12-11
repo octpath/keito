@@ -4,7 +4,7 @@
  * 3-mode Thickness/Gauge/Mechanics state machine and modular Color controller.
  */
 
-import { createChartEditor } from "/static/chart_editor.js?v=20261211b";
+import { createChartEditor } from "/static/chart_editor.js?v=20261211c";
 
 let chartEditor = null;
 
@@ -2188,7 +2188,13 @@ function setActiveSwatchView(view) {
   $("swatchBackImg").hidden = !showBack;
   $("swatchTopFigure").hidden = !showTop;
   $("swatchTopImg").hidden = !showTop;
-  $("swatchModelViewer").hidden = !showGlb;
+  const mv = $("swatchModelViewer");
+  mv.hidden = !showGlb;
+  if (showGlb) {
+    mv.cameraOrbit = "0deg 90deg auto";
+    mv.fieldOfView = "22deg";
+    if (typeof mv.jumpCameraToGoal === "function") mv.jumpCameraToGoal();
+  }
   $("swatchPlaceholder").hidden = showMedia || showGlb;
 }
 
@@ -2209,8 +2215,15 @@ function renderSwatchResult(result) {
   else $("swatchBackImg").removeAttribute("src");
   if (result.top_url) $("swatchTopImg").src = withCacheBuster(result.top_url, ts);
   else $("swatchTopImg").removeAttribute("src");
-  if (result.glb_url) $("swatchModelViewer").setAttribute("src", withCacheBuster(result.glb_url, ts));
-  else $("swatchModelViewer").removeAttribute("src");
+  const mv = $("swatchModelViewer");
+  if (result.glb_url) {
+    mv.cameraOrbit = "0deg 90deg auto";
+    mv.fieldOfView = "22deg";
+    mv.setAttribute("src", withCacheBuster(result.glb_url, ts));
+    if (typeof mv.jumpCameraToGoal === "function") mv.jumpCameraToGoal();
+  } else {
+    mv.removeAttribute("src");
+  }
 
   updateYarnViewerLabels(result);
   setActiveSwatchView(state.activeView);

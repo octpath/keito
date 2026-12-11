@@ -131,6 +131,7 @@ void main() {
 const COMPOSITE_FRAG = /* glsl */ `
 uniform sampler2D tHalo;
 uniform float uOpacity;
+uniform float uLinearOutput;
 varying vec2 vUv;
 
 void main() {
@@ -140,10 +141,14 @@ void main() {
   // Properly un-premultiply linear RGB BEFORE sRGB gamma encoding, then re-premultiply!
   // (Applying gamma directly to premultiplied RGB boosted low-alpha fringes into a white glow.)
   vec3 linRgb = clamp(raw.rgb / max(raw.a, 1e-4), 0.0, 1.0);
-  // Match NeutralToneMapping response softly so halo blends seamlessly into studio grey
-  vec3 mapped = linRgb / (1.0 + 0.14 * linRgb);
-  vec3 srgb = pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
-  gl_FragColor = vec4(srgb * a, a);
+  if (uLinearOutput > 0.5) {
+    gl_FragColor = vec4(linRgb * a, a);
+  } else {
+    // Match NeutralToneMapping response softly so halo blends seamlessly into studio grey
+    vec3 mapped = linRgb / (1.0 + 0.14 * linRgb);
+    vec3 srgb = pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
+    gl_FragColor = vec4(srgb * a, a);
+  }
 }
 `;
 
@@ -223,6 +228,7 @@ export class HaloRenderPipeline {
       uniforms: {
         tHalo: { value: null },
         uOpacity: { value: 0.5 },
+        uLinearOutput: { value: 0.0 },
       },
       depthTest: false,
       depthWrite: false,
@@ -278,10 +284,10 @@ export class HaloRenderPipeline {
   }
 
   /**
-   * Render blurred halo behind the main yarn scene.
-   * Caller clears main framebuffer to background BEFORE calling, then clears depth & renders main scene AFTER.
+   * Pre-render and blur the mohair halo into `this.rtA` once so multi-pass accumulators
+   * can composite it cheaply in every pass without re-blurring.
    */
-  renderHaloBehind(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+  prepareHalo(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
     if (!this.isActive) return;
 
     const prevTarget = renderer.getRenderTarget();
@@ -310,14 +316,32 @@ export class HaloRenderPipeline {
     renderer.clear(true, false, false);
     renderer.render(this.blurScene, this.quadCam);
 
-    // 3. Composite soft blurred halo onto main target (behind main crisp knit mesh)
     renderer.setRenderTarget(prevTarget);
     renderer.setClearColor(this.prevClearColor, prevClearAlpha);
+    renderer.autoClear = prevAutoClear;
+  }
+
+  /**
+   * Composite the already-blurred halo in `this.rtA` onto the currently bound render target.
+   */
+  compositePreparedHalo(renderer: THREE.WebGLRenderer, linearOutput = false): void {
+    if (!this.isActive) return;
+    const prevAutoClear = renderer.autoClear;
     renderer.autoClear = false;
     this.compositeMat.uniforms.tHalo.value = this.rtA.texture;
+    this.compositeMat.uniforms.uLinearOutput.value = linearOutput ? 1.0 : 0.0;
     renderer.render(this.compositeScene, this.quadCam);
-
     renderer.autoClear = prevAutoClear;
+  }
+
+  /**
+   * Render blurred halo behind the main yarn scene.
+   * Caller clears main framebuffer to background BEFORE calling, then clears depth & renders main scene AFTER.
+   */
+  renderHaloBehind(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    if (!this.isActive) return;
+    this.prepareHalo(renderer, camera);
+    this.compositePreparedHalo(renderer, false);
   }
 
   dispose(): void {

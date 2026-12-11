@@ -18,7 +18,7 @@ from keito.topology.builder import BobbleMarker, TopologyConfig
 
 # Bump whenever stitch topology, resampling rest-length rules, or relaxation physics change so
 # stale disk caches from earlier engine revisions are never reused for unchanged CSV/YAML inputs.
-SIMULATION_CACHE_VERSION = 5
+SIMULATION_CACHE_VERSION = 6
 
 
 def compute_visible_arc_lengths_mm(

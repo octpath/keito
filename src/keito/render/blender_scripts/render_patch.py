@@ -604,7 +604,28 @@ def _build_yarn_material(
     img_albedo = bpy.data.images.load(albedo_path, check_existing=True)
     img_albedo.colorspace_settings.name = "sRGB"
     img_albedo.pack()
-    tex_albedo.image = img_albedo
+    if for_glb:
+        # Lift sRGB albedo gently for single-bounce real-time IBL (<model-viewer> neutral env)
+        # so dark-brown & taupe wool hues match Cycles 4-bounce diffuse GI without white glare.
+        w_img, h_img = img_albedo.size[0], img_albedo.size[1]
+        glb_img = bpy.data.images.new(
+            name="KEITO_Albedo_GLB",
+            width=w_img,
+            height=h_img,
+            alpha=True,
+            float_buffer=False,
+        )
+        glb_img.colorspace_settings.name = "sRGB"
+        px = np.empty(w_img * h_img * 4, dtype=np.float32)
+        img_albedo.pixels.foreach_get(px)
+        px4 = px.reshape(-1, 4)
+        rgb_srgb = np.clip(px4[:, :3], 0.0, 1.0)
+        px4[:, :3] = np.clip(np.power(rgb_srgb, 0.88) * 1.04 + 0.015, 0.0, 1.0)
+        glb_img.pixels.foreach_set(px4.ravel())
+        glb_img.pack()
+        tex_albedo.image = glb_img
+    else:
+        tex_albedo.image = img_albedo
 
     tex_normal = nt.nodes.new("ShaderNodeTexImage")
     tex_normal.location = (-280, -140)
@@ -1674,10 +1695,14 @@ def _export_glb(
         bpy.context.view_layer.objects.active = objects[0]
 
     t0 = time.perf_counter()
+    # KEITO coordinates are already right-handed +X width, +Y upright height, +Z front (RS),
+    # which matches glTF 2.0 (+Y up, +Z front) directly; setting export_yup=False avoids
+    # Blender's -90 deg X rotation that otherwise lays swatches flat on the floor.
     bpy.ops.export_scene.gltf(
         filepath=str(out_path),
         export_format="GLB",
         use_selection=True,
+        export_yup=False,
         export_materials="EXPORT",
         export_image_format="AUTO",
         export_draco_mesh_compression_enable=True,
@@ -1804,6 +1829,9 @@ def run_from_manifest(manifest_path: Path) -> None:
                 bobj.data.materials[0] = yarn_mat
         bpy.data.objects.remove(glb_obj, do_unlink=True)
         bpy.data.materials.remove(glb_mat, do_unlink=True)
+        glb_img_tmp = bpy.data.images.get("KEITO_Albedo_GLB")
+        if glb_img_tmp is not None:
+            bpy.data.images.remove(glb_img_tmp, do_unlink=True)
 
     # 2. High-detail Cycles .webp renders (full continuous yarn + hair fuzz + studio lighting).
     output_front = manifest.get("output_front_webp")

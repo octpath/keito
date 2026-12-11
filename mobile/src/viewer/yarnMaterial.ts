@@ -83,8 +83,8 @@ export function computeYarnShaderParams(yarn: YarnConfig): YarnShaderParams {
   const ridgeExp = clamp(0.55 - 0.14 * soft, 0.38, 0.64);
   const defScale = clamp(1.0 - 0.32 * soft, 0.68, 1.15);
   const effDefinition = clamp(twist.definition * defScale, 0.0, 1.15);
-  // Gentle valley AO so multi-bounce wool light isn't lost in real-time WebGL
-  const aoStrength = 0.06 + 0.08 * effDefinition;
+  // Balanced ply-groove AO matching Cycles depth without blackening narrow creases
+  const aoStrength = 0.11 + 0.14 * effDefinition;
 
   const zeroCol: [number, number, number] = [0, 0, 0];
   let colorMode: 0 | 1 | 2 | 3 = 0;
@@ -340,8 +340,8 @@ vec3 keitoEvalMelange(float u, float vPitch, float fiberStreak) {
   float plyCoord = fract(u + uTwistSign * vPitch + 0.05 * fiberStreak);
   float mixT = fract((1.0 - uGranularity) * fineT + uGranularity * plyCoord);
 
-  // Soft carded-wool boundary transition (avoids hard binary zebra bands at high granularity)
-  float softness = 0.11 + 0.14 * (1.0 - uGranularity);
+  // Soft wool ply transition preserving vivid 2-tone marl contrast (taupe x oatmeal) at high granularity
+  float softness = 0.048 + 0.13 * (1.0 - uGranularity);
   vec3 accum = vec3(0.0);
   float totalW = 0.0;
 
@@ -360,13 +360,12 @@ vec3 keitoEvalMelange(float u, float vPitch, float fiberStreak) {
     prevEdge = edge;
   }
   vec3 pureCol = accum / max(totalW, 1e-5);
-  // Carded heather wool blends companion fibers into every ply, and viewing distance optically
-  // averages adjacent plies toward the weighted mean color uBaseColor (matching Cycles mipmaps).
-  float cardMix = mix(0.44, 0.24, uGranularity);
-  float distMix = smoothstep(0.16, 0.72, fwidth(u + uTwistSign * vPitch));
-  float opticalBlend = clamp(cardMix + 0.42 * distMix, 0.0, 0.72);
+  // Moderate heather carding + distant optical averaging (keeps crisp marl plies at swatch framing)
+  float cardMix = mix(0.32, 0.08, uGranularity);
+  float distMix = smoothstep(0.36, 1.15, fwidth(u + uTwistSign * vPitch));
+  float opticalBlend = clamp(cardMix + 0.26 * distMix, 0.0, 0.44);
   vec3 heathered = mix(pureCol, uBaseColor, opticalBlend);
-  return heathered * (1.0 + 0.05 * fiberStreak);
+  return heathered * (1.0 + 0.065 * fiberStreak);
 }
 
 // Physical-space (mm) seamless toroidal cellular tweed nep evaluator
@@ -528,13 +527,12 @@ const LIGHTS_PHYSICAL_INJECT = /* glsl */ `
 const LIGHTS_END_INJECT = /* glsl */ `
 #include <lights_fragment_end>
 {
-  // Cycles-matched multi-bounce wool inter-reflection & soft subsurface wrap lift:
-  // Keeps shadowed troughs and curved stitch undersides airy & warm (never dark espresso/black)
-  // while preserving natural contrast on dark navy/crimson yarns and preventing white blowout.
+  // Cycles-matched subtle multi-bounce wool inter-reflection:
+  // Keeps shadowed troughs warm & soft without washing out midtone taupe or self-shadow depth.
   float keitoDirLuma = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
-  float keitoShadowLift = 1.0 - smoothstep(0.08, 0.72, keitoDirLuma);
+  float keitoShadowLift = 1.0 - smoothstep(0.06, 0.68, keitoDirLuma);
   vec3 keitoMultiBounce =
-    diffuseColor.rgb * (0.16 + 0.20 * diffuseColor.rgb) * (0.42 + 0.58 * keitoShadowLift);
+    diffuseColor.rgb * (0.06 + 0.09 * diffuseColor.rgb) * (0.35 + 0.65 * keitoShadowLift);
   reflectedLight.indirectDiffuse += keitoMultiBounce;
 }
 `;
@@ -564,7 +562,7 @@ export function createProceduralYarnMaterial(yarn: YarnConfig): ProceduralYarnMa
     enumerable: true,
   });
 
-  mat.customProgramCacheKey = () => "keito-procedural-yarn-v3";
+  mat.customProgramCacheKey = () => "keito-procedural-yarn-v4";
 
   mat.onBeforeCompile = (shader) => {
     for (const [k, v] of Object.entries(uniforms)) {

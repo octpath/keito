@@ -99,24 +99,27 @@ function computeVisibleBounds(
 }
 
 /**
- * Reusable zero-allocation scratch buffers for curvature-adaptive Bishop tube sweeping.
+ * Reusable zero-allocation scratch buffers for cubic B-spline subdivided Bishop tube sweeping.
  */
 interface TubeScratch {
-  readonly rawTang: Float32Array;
-  readonly smoothTang: Float32Array;
-  readonly segLens: Float32Array;
-  readonly curv: Float32Array;
+  readonly subPts: Float32Array;
+  readonly subTang: Float32Array;
+  readonly subRadii: Float32Array;
 }
 
 /**
- * Fill `positions`, `normals`, and `tangents` buffers in-place along all visible runs
- * using Parallel-Transport (Bishop) frames with smooth inner-bend curvature compression
- * so bulky yarn tubes never self-intersect or form spikes on tight curves.
+ * Fill `positions`, `normals`, and `tangents` buffers in-place along all visible runs:
+ * 1) Subdivide each coarse physics polyline via clamped uniform cubic B-spline (`subdiv = 2..3`)
+ *    with phantom endpoint reflection so tight knit bends round smoothly like Blender NURBS bevels.
+ * 2) Compute exact analytical C^1 B-spline tangents directly from B'(u) (zero corner kinks).
+ * 3) Sweep Parallel-Transport (Bishop) frames with pure circular cross-sections & continuous
+ *    radial normals (matching Blender's tube sweep; zero cut-ring flange steps or dark creases).
  */
 function writeTubeGeometryInPlace(
   pts: Float32Array | Float64Array,
   radii: Float64Array,
   runs: Array<[number, number]>,
+  subdiv: number,
   ringStride: number,
   cosTable: Float64Array,
   sinTable: Float64Array,
@@ -128,96 +131,106 @@ function writeTubeGeometryInPlace(
   tangents: Float32Array,
   scratch: TubeScratch,
 ): void {
-  const { rawTang, smoothTang, segLens, curv } = scratch;
+  const { subPts, subTang, subRadii } = scratch;
   let vOffset = 0;
 
   for (const [rStart, rEnd] of runs) {
     const runLen = rEnd - rStart + 1;
+    const subLen = (runLen - 1) * subdiv + 1;
 
-    // Pass 1: Compute per-vertex raw tangents & segment lengths along this run
-    for (let k = 0; k < runLen; k++) {
-      const idx = rStart + k;
-      let dx: number;
-      let dy: number;
-      let dz: number;
-      if (k === 0) {
-        dx = pts[(idx + 1) * 3] - pts[idx * 3];
-        dy = pts[(idx + 1) * 3 + 1] - pts[idx * 3 + 1];
-        dz = pts[(idx + 1) * 3 + 2] - pts[idx * 3 + 2];
-      } else if (k === runLen - 1) {
-        dx = pts[idx * 3] - pts[(idx - 1) * 3];
-        dy = pts[idx * 3 + 1] - pts[(idx - 1) * 3 + 1];
-        dz = pts[idx * 3 + 2] - pts[(idx - 1) * 3 + 2];
+    // Pass 1: Evaluate uniform cubic B-spline positions, analytical tangents & interpolated radii
+    // Using phantom reflected endpoints P_{-1} = 2*P_0 - P_1 and P_L = 2*P_{L-1} - P_{L-2}
+    // guarantees exact endpoint interpolation + C^2 continuity across every interior bend.
+    let sIdx = 0;
+    for (let k = 0; k < runLen - 1; k++) {
+      const i1 = rStart + k;
+      const i2 = rStart + k + 1;
+
+      const p1x = pts[i1 * 3];
+      const p1y = pts[i1 * 3 + 1];
+      const p1z = pts[i1 * 3 + 2];
+      const p2x = pts[i2 * 3];
+      const p2y = pts[i2 * 3 + 1];
+      const p2z = pts[i2 * 3 + 2];
+
+      let p0x: number;
+      let p0y: number;
+      let p0z: number;
+      if (k > 0) {
+        const i0 = rStart + k - 1;
+        p0x = pts[i0 * 3];
+        p0y = pts[i0 * 3 + 1];
+        p0z = pts[i0 * 3 + 2];
       } else {
-        dx = pts[(idx + 1) * 3] - pts[(idx - 1) * 3];
-        dy = pts[(idx + 1) * 3 + 1] - pts[(idx - 1) * 3 + 1];
-        dz = pts[(idx + 1) * 3 + 2] - pts[(idx - 1) * 3 + 2];
+        p0x = 2.0 * p1x - p2x;
+        p0y = 2.0 * p1y - p2y;
+        p0z = 2.0 * p1z - p2z;
       }
-      const len = Math.hypot(dx, dy, dz) || 1.0;
-      const k3 = k * 3;
-      rawTang[k3] = dx / len;
-      rawTang[k3 + 1] = dy / len;
-      rawTang[k3 + 2] = dz / len;
 
-      if (k < runLen - 1) {
-        const sdx = pts[(idx + 1) * 3] - pts[idx * 3];
-        const sdy = pts[(idx + 1) * 3 + 1] - pts[idx * 3 + 1];
-        const sdz = pts[(idx + 1) * 3 + 2] - pts[idx * 3 + 2];
-        segLens[k] = Math.max(Math.hypot(sdx, sdy, sdz), 1e-4);
+      let p3x: number;
+      let p3y: number;
+      let p3z: number;
+      if (k + 2 < runLen) {
+        const i3 = rStart + k + 2;
+        p3x = pts[i3 * 3];
+        p3y = pts[i3 * 3 + 1];
+        p3z = pts[i3 * 3 + 2];
+      } else {
+        p3x = 2.0 * p2x - p1x;
+        p3y = 2.0 * p2y - p1y;
+        p3z = 2.0 * p2z - p1z;
+      }
+
+      const r1 = radii[i1];
+      const r2 = radii[i2];
+      const mEnd = k === runLen - 2 ? subdiv : subdiv - 1;
+
+      for (let m = 0; m <= mEnd; m++) {
+        const u = m / subdiv;
+        const u2 = u * u;
+        const u3 = u2 * u;
+        const om = 1.0 - u;
+
+        // Uniform cubic B-spline position basis
+        const w0 = (om * om * om) / 6.0;
+        const w1 = (3.0 * u3 - 6.0 * u2 + 4.0) / 6.0;
+        const w2 = (-3.0 * u3 + 3.0 * u2 + 3.0 * u + 1.0) / 6.0;
+        const w3 = u3 / 6.0;
+
+        const s3 = sIdx * 3;
+        subPts[s3] = w0 * p0x + w1 * p1x + w2 * p2x + w3 * p3x - cx;
+        subPts[s3 + 1] = w0 * p0y + w1 * p1y + w2 * p2y + w3 * p3y - cy;
+        subPts[s3 + 2] = w0 * p0z + w1 * p1z + w2 * p2z + w3 * p3z - cz;
+
+        // Exact analytical cubic B-spline tangent derivative B'(u)
+        const d0 = -0.5 * om * om;
+        const d1 = 1.5 * u2 - 2.0 * u;
+        const d2 = -1.5 * u2 + u + 0.5;
+        const d3 = 0.5 * u2;
+
+        let tx = d0 * p0x + d1 * p1x + d2 * p2x + d3 * p3x;
+        let ty = d0 * p0y + d1 * p1y + d2 * p2y + d3 * p3y;
+        let tz = d0 * p0z + d1 * p1z + d2 * p2z + d3 * p3z;
+        let tLen = Math.hypot(tx, ty, tz);
+        if (tLen < 1e-8) {
+          tx = p2x - p1x;
+          ty = p2y - p1y;
+          tz = p2z - p1z;
+          tLen = Math.hypot(tx, ty, tz) || 1.0;
+        }
+        subTang[s3] = tx / tLen;
+        subTang[s3 + 1] = ty / tLen;
+        subTang[s3 + 2] = tz / tLen;
+
+        subRadii[sIdx] = om * r1 + u * r2;
+        sIdx++;
       }
     }
 
-    // Pass 2: Light [0.25, 0.50, 0.25] tangent smoothing to eliminate 1-vertex Bishop frame kinks
-    for (let k = 0; k < runLen; k++) {
-      const k3 = k * 3;
-      let sx: number;
-      let sy: number;
-      let sz: number;
-      if (k === 0 || k === runLen - 1) {
-        sx = rawTang[k3];
-        sy = rawTang[k3 + 1];
-        sz = rawTang[k3 + 2];
-      } else {
-        const p3 = (k - 1) * 3;
-        const n3 = (k + 1) * 3;
-        sx = 0.25 * rawTang[p3] + 0.50 * rawTang[k3] + 0.25 * rawTang[n3];
-        sy = 0.25 * rawTang[p3 + 1] + 0.50 * rawTang[k3 + 1] + 0.25 * rawTang[n3 + 1];
-        sz = 0.25 * rawTang[p3 + 2] + 0.50 * rawTang[k3 + 2] + 0.25 * rawTang[n3 + 2];
-      }
-      const sLen = Math.hypot(sx, sy, sz) || 1.0;
-      smoothTang[k3] = sx / sLen;
-      smoothTang[k3 + 1] = sy / sLen;
-      smoothTang[k3 + 2] = sz / sLen;
-    }
-
-    // Pass 3: Discrete curvature vector kappa_k = dT/ds pointing toward the concave inside of bends
-    for (let k = 0; k < runLen; k++) {
-      const k3 = k * 3;
-      if (k === 0) {
-        const inv = 1.0 / segLens[0];
-        curv[k3] = (smoothTang[3] - smoothTang[0]) * inv;
-        curv[k3 + 1] = (smoothTang[4] - smoothTang[1]) * inv;
-        curv[k3 + 2] = (smoothTang[5] - smoothTang[2]) * inv;
-      } else if (k === runLen - 1) {
-        const inv = 1.0 / segLens[runLen - 2];
-        const p3 = (k - 1) * 3;
-        curv[k3] = (smoothTang[k3] - smoothTang[p3]) * inv;
-        curv[k3 + 1] = (smoothTang[k3 + 1] - smoothTang[p3 + 1]) * inv;
-        curv[k3 + 2] = (smoothTang[k3 + 2] - smoothTang[p3 + 2]) * inv;
-      } else {
-        const inv = 1.0 / (segLens[k - 1] + segLens[k]);
-        const p3 = (k - 1) * 3;
-        const n3 = (k + 1) * 3;
-        curv[k3] = (smoothTang[n3] - smoothTang[p3]) * inv;
-        curv[k3 + 1] = (smoothTang[n3 + 1] - smoothTang[p3 + 1]) * inv;
-        curv[k3 + 2] = (smoothTang[n3 + 2] - smoothTang[p3 + 2]) * inv;
-      }
-    }
-
-    // Initial Bishop frame at k = 0
-    let tx = smoothTang[0];
-    let ty = smoothTang[1];
-    let tz = smoothTang[2];
+    // Pass 2: Sweep smooth Parallel-Transport (Bishop) frames with pure radial normals
+    let tx = subTang[0];
+    let ty = subTang[1];
+    let tz = subTang[2];
 
     const rx = Math.abs(tz) < 0.9 ? 0.0 : 1.0;
     const ry = 0.0;
@@ -235,20 +248,16 @@ function writeTubeGeometryInPlace(
     let by = tz * nx - tx * nz;
     let bz = tx * ny - ty * nx;
 
-    const runBaseVert = vOffset;
+    for (let s = 0; s < subLen; s++) {
+      const s3 = s * 3;
+      const px = subPts[s3];
+      const py = subPts[s3 + 1];
+      const pz = subPts[s3 + 2];
 
-    for (let k = 0; k < runLen; k++) {
-      const idx = rStart + k;
-      const k3 = k * 3;
-      const px = pts[idx * 3] - cx;
-      const py = pts[idx * 3 + 1] - cy;
-      const pz = pts[idx * 3 + 2] - cz;
-
-      if (k > 0) {
-        const ntx = smoothTang[k3];
-        const nty = smoothTang[k3 + 1];
-        const ntz = smoothTang[k3 + 2];
-        // Parallel-transport N onto plane perpendicular to smoothed tangent
+      if (s > 0) {
+        const ntx = subTang[s3];
+        const nty = subTang[s3 + 1];
+        const ntz = subTang[s3 + 2];
         const d = nx * ntx + ny * nty + nz * ntz;
         nx -= d * ntx;
         ny -= d * nty;
@@ -267,10 +276,7 @@ function writeTubeGeometryInPlace(
         bz = tx * ny - ty * nx;
       }
 
-      const rad = radii[idx];
-      const kx = curv[k3];
-      const ky = curv[k3 + 1];
-      const kz = curv[k3 + 2];
+      const rad = subRadii[s];
 
       for (let j = 0; j < ringStride; j++) {
         const ca = cosTable[j];
@@ -279,17 +285,12 @@ function writeTubeGeometryInPlace(
         const rny = ca * ny + sa * by;
         const rnz = ca * nz + sa * bz;
 
-        // Smooth inner-bend soft compression: r_eff * kappa < 1/1.35 (~0.74) < 1.0 for ALL
-        // curvatures, mathematically preventing concave ring crossover and sharp inward spikes
-        // while keeping the convex outside of every loop at 100% full plump yarn radius.
-        const kDotU = rnx * kx + rny * ky + rnz * kz;
-        const radEff = kDotU > 0.0 ? rad / (1.0 + 1.35 * rad * kDotU) : rad;
-
         const v3 = vOffset * 3;
-        positions[v3] = px + radEff * rnx;
-        positions[v3 + 1] = py + radEff * rny;
-        positions[v3 + 2] = pz + radEff * rnz;
+        positions[v3] = px + rad * rnx;
+        positions[v3 + 1] = py + rad * rny;
+        positions[v3 + 2] = pz + rad * rnz;
 
+        // Pure continuous radial Bishop normal (never face-averaged -> zero dark ring creases)
         normals[v3] = rnx;
         normals[v3 + 1] = rny;
         normals[v3 + 2] = rnz;
@@ -301,42 +302,6 @@ function writeTubeGeometryInPlace(
         vOffset++;
       }
     }
-
-    // Pass 4: Safety monotonicity guard along each longitudinal fiber j to eliminate any residual
-    // backward ring fold at extreme 1-vertex tight kinks without altering smooth outer surfaces.
-    for (let k = 0; k < runLen - 1; k++) {
-      const k3 = k * 3;
-      const n3 = (k + 1) * 3;
-      let stx = smoothTang[k3] + smoothTang[n3];
-      let sty = smoothTang[k3 + 1] + smoothTang[n3 + 1];
-      let stz = smoothTang[k3 + 2] + smoothTang[n3 + 2];
-      const sLen = Math.hypot(stx, sty, stz);
-      if (sLen < 1e-6) continue;
-      stx /= sLen;
-      sty /= sLen;
-      stz /= sLen;
-      const minStep = 0.04 * segLens[k];
-
-      const rowA = runBaseVert + k * ringStride;
-      const rowB = runBaseVert + (k + 1) * ringStride;
-      for (let j = 0; j < ringStride; j++) {
-        const a3 = (rowA + j) * 3;
-        const b3 = (rowB + j) * 3;
-        const dpx = positions[b3] - positions[a3];
-        const dpy = positions[b3 + 1] - positions[a3 + 1];
-        const dpz = positions[b3 + 2] - positions[a3 + 2];
-        const proj = dpx * stx + dpy * sty + dpz * stz;
-        if (proj < minStep) {
-          const shift = 0.5 * (minStep - proj);
-          positions[a3] -= shift * stx;
-          positions[a3 + 1] -= shift * sty;
-          positions[a3 + 2] -= shift * stz;
-          positions[b3] += shift * stx;
-          positions[b3 + 1] += shift * sty;
-          positions[b3 + 2] += shift * stz;
-        }
-      }
-    }
   }
 }
 
@@ -345,10 +310,17 @@ export function buildYarnMesh(
   yarn: YarnConfig,
   options: {
     radialSegments?: number;
+    subdivisions?: number;
     overridePositions?: Float32Array | Float64Array;
   } = {},
 ): BuiltYarnScene {
-  const radialSegs = options.radialSegments ?? (resampled.numPoints > 25000 ? 6 : 8);
+  const radialSegs =
+    options.radialSegments ??
+    (resampled.numPoints > 25000 ? 6 : resampled.numPoints > 16000 ? 8 : 10);
+  const subdiv = Math.max(
+    1,
+    Math.min(4, Math.round(options.subdivisions ?? (resampled.numPoints > 16000 ? 2 : 3))),
+  );
   const ringStride = radialSegs + 1;
 
   const pts = options.overridePositions ?? resampled.points;
@@ -372,19 +344,19 @@ export function buildYarnMesh(
 
   let totalVerts = 0;
   let totalIndices = 0;
-  let maxRunLen = 2;
+  let maxSubRunLen = 2;
   for (const [rStart, rEnd] of runs) {
-    const len = rEnd - rStart + 1;
-    if (len > maxRunLen) maxRunLen = len;
-    totalVerts += len * ringStride;
-    totalIndices += (len - 1) * radialSegs * 6;
+    const runLen = rEnd - rStart + 1;
+    const subLen = (runLen - 1) * subdiv + 1;
+    if (subLen > maxSubRunLen) maxSubRunLen = subLen;
+    totalVerts += subLen * ringStride;
+    totalIndices += (subLen - 1) * radialSegs * 6;
   }
 
   const scratch: TubeScratch = {
-    rawTang: new Float32Array(maxRunLen * 3),
-    smoothTang: new Float32Array(maxRunLen * 3),
-    segLens: new Float32Array(maxRunLen),
-    curv: new Float32Array(maxRunLen * 3),
+    subPts: new Float32Array(maxSubRunLen * 3),
+    subTang: new Float32Array(maxSubRunLen * 3),
+    subRadii: new Float32Array(maxSubRunLen),
   };
 
   const positions = new Float32Array(totalVerts * 3);
@@ -407,6 +379,7 @@ export function buildYarnMesh(
     pts,
     radii,
     runs,
+    subdiv,
     ringStride,
     cosTable,
     sinTable,
@@ -419,29 +392,46 @@ export function buildYarnMesh(
     scratch,
   );
 
-  // Populate physical-mm UVs (`uv.x = theta/2pi`, `uv.y = arcLength_mm`), radii, vertex colors, indices
+  // Populate subdivided physical-mm UVs (`uv.x = theta/2pi`, `uv.y = arcLength_mm`), radii & vertex colors
   const writeVertexColorsAndUv = (arc: Float64Array, cCols: Float32Array) => {
     let vOff = 0;
     for (const [rStart, rEnd] of runs) {
       const runLen = rEnd - rStart + 1;
-      for (let k = 0; k < runLen; k++) {
-        const idx = rStart + k;
-        const sMm = arc[idx];
-        const rad = radii[idx];
-        const cr = cCols[idx * 3];
-        const cg = cCols[idx * 3 + 1];
-        const cb = cCols[idx * 3 + 2];
+      for (let k = 0; k < runLen - 1; k++) {
+        const i1 = rStart + k;
+        const i2 = rStart + k + 1;
+        const s1 = arc[i1];
+        const s2 = arc[i2];
+        const rad1 = radii[i1];
+        const rad2 = radii[i2];
+        const r1 = cCols[i1 * 3];
+        const g1 = cCols[i1 * 3 + 1];
+        const b1 = cCols[i1 * 3 + 2];
+        const r2 = cCols[i2 * 3];
+        const g2 = cCols[i2 * 3 + 1];
+        const b2 = cCols[i2 * 3 + 2];
+        const mEnd = k === runLen - 2 ? subdiv : subdiv - 1;
 
-        for (let j = 0; j < ringStride; j++) {
-          const v3 = vOff * 3;
-          const v2 = vOff * 2;
-          uvs[v2] = j / radialSegs;
-          uvs[v2 + 1] = sMm;
-          yarnRadii[vOff] = rad;
-          colors[v3] = cr;
-          colors[v3 + 1] = cg;
-          colors[v3 + 2] = cb;
-          vOff++;
+        for (let m = 0; m <= mEnd; m++) {
+          const u = m / subdiv;
+          const om = 1.0 - u;
+          const sMm = om * s1 + u * s2;
+          const rad = om * rad1 + u * rad2;
+          const cr = om * r1 + u * r2;
+          const cg = om * g1 + u * g2;
+          const cb = om * b1 + u * b2;
+
+          for (let j = 0; j < ringStride; j++) {
+            const v3 = vOff * 3;
+            const v2 = vOff * 2;
+            uvs[v2] = j / radialSegs;
+            uvs[v2 + 1] = sMm;
+            yarnRadii[vOff] = rad;
+            colors[v3] = cr;
+            colors[v3 + 1] = cg;
+            colors[v3 + 2] = cb;
+            vOff++;
+          }
         }
       }
     }
@@ -453,10 +443,11 @@ export function buildYarnMesh(
   let iOffset = 0;
   for (const [rStart, rEnd] of runs) {
     const runLen = rEnd - rStart + 1;
+    const subLen = (runLen - 1) * subdiv + 1;
     const baseV = baseVAcc;
-    for (let k = 0; k < runLen - 1; k++) {
-      const rowA = baseV + k * ringStride;
-      const rowB = baseV + (k + 1) * ringStride;
+    for (let s = 0; s < subLen - 1; s++) {
+      const rowA = baseV + s * ringStride;
+      const rowB = baseV + (s + 1) * ringStride;
       for (let j = 0; j < radialSegs; j++) {
         const a = rowA + j;
         const b = rowB + j;
@@ -470,7 +461,7 @@ export function buildYarnMesh(
         indices[iOffset++] = d;
       }
     }
-    baseVAcc += runLen * ringStride;
+    baseVAcc += subLen * ringStride;
   }
 
   const posAttr = new THREE.BufferAttribute(positions, 3);
@@ -497,6 +488,8 @@ export function buildYarnMesh(
   const group = new THREE.Group();
   const yarnMesh = new THREE.Mesh(geometry, material);
   yarnMesh.name = "KEITO_YarnTube";
+  yarnMesh.castShadow = true;
+  yarnMesh.receiveShadow = true;
   group.add(yarnMesh);
 
   // Track bobble meshes + their constituent vertex indices for live in-place repositioning
@@ -542,6 +535,8 @@ export function buildYarnMesh(
         }
       }
       const sph = new THREE.Mesh(bobbleGeo, bobbleMat);
+      sph.castShadow = true;
+      sph.receiveShadow = true;
       bobbleBindings.push({ mesh: sph, vertexIndices: vIdxs, fallbackPos: m.positionMm });
       group.add(sph);
     }
@@ -596,6 +591,7 @@ export function buildYarnMesh(
         newPoints,
         radii,
         runs,
+        subdiv,
         ringStride,
         cosTable,
         sinTable,

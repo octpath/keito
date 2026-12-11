@@ -87,11 +87,32 @@ async function bootstrap(): Promise<void> {
   const btnExitGradCycle = el<HTMLButtonElement>("btnExitGradCycle");
 
   const stage = new YarnStage(el<HTMLDivElement>("stageCanvasHost"));
+  const stillViewerLayer = el<HTMLDivElement>("stillViewerLayer");
+  const stillSingleWrap = el<HTMLDivElement>("stillSingleWrap");
+  const stillSingleImg = el<HTMLImageElement>("stillSingleImg");
+  const stillModeHint = el<HTMLDivElement>("stillModeHint");
+  const stillGalleryGrid = el<HTMLDivElement>("stillGalleryGrid");
+  const stillBusyBadge = el<HTMLDivElement>("stillBusyBadge");
+  const modeStillBtn = el<HTMLButtonElement>("modeStillBtn");
+  const mode3DBtn = el<HTMLButtonElement>("mode3DBtn");
 
-  let activeView: CameraPresetView = "angled";
+  type StageDisplayMode = "still" | "3d";
+  type StillSubView = CameraPresetView | "gallery";
+
+  let stageMode: StageDisplayMode = "still";
+  let activeView: CameraPresetView = "front";
+  let stillSubView: StillSubView = "front";
+  let currentKnittingMode: "flat" | "circular" = "flat";
   let activeQuality: SolverQualityPreset = savedState.quality ?? "standard";
   let activeBackendPref: SolverBackendPreference = savedState.backendPref ?? "auto";
   let activeMobileTab: "viewer" | "chart" | "yarn" = "viewer";
+
+  // Cached soft-shadow still snapshots for the current (geometry + yarn + initial/relaxed) state
+  const stillCache = new Map<
+    CameraPresetView,
+    { dataUrl: string; blob: Blob; width: number; height: number }
+  >();
+  let stillRenderSeq = 0;
 
   // Live 3D simulation state
   let currentPrepared: PreparedPatchPhysics | null = null;
@@ -118,16 +139,183 @@ async function bootstrap(): Promise<void> {
     bnavViewerDot.hidden = !pending;
   };
 
+  const viewLabelForMode = (v: CameraPresetView, mode: "flat" | "circular"): string => {
+    const isCirc = mode === "circular";
+    if (v === "front") return isCirc ? "正面" : "表";
+    if (v === "angled") return "斜め";
+    if (v === "back") return isCirc ? "背面" : "裏";
+    return "真上";
+  };
+
   const syncCameraBarForMode = (mode: "flat" | "circular") => {
+    currentKnittingMode = mode;
     const isCirc = mode === "circular";
     el("camFront").textContent = isCirc ? "正面" : "表";
     el("camAngled").textContent = "斜め";
     el("camBack").textContent = isCirc ? "背面" : "裏";
     el("camTop").hidden = !isCirc;
-    if (!isCirc && activeView === "top") activeView = "angled";
-    for (const btn of document.querySelectorAll<HTMLButtonElement>("#cameraPresetBar .cam-btn[data-view]")) {
-      btn.classList.toggle("is-active", btn.dataset.view === activeView);
+    if (!isCirc && activeView === "top") activeView = "front";
+    if (!isCirc && stillSubView === "top") stillSubView = "front";
+
+    modeStillBtn.classList.toggle("is-active", stageMode === "still");
+    mode3DBtn.classList.toggle("is-active", stageMode === "3d");
+    const activePillKey = stageMode === "still" ? stillSubView : activeView;
+    for (const btn of document.querySelectorAll<HTMLButtonElement>(
+      "#cameraPresetBar .cam-btn[data-view]",
+    )) {
+      btn.classList.toggle("is-active", btn.dataset.view === activePillKey);
     }
+  };
+
+  const invalidateStillCache = () => {
+    stillCache.clear();
+  };
+
+  const enterLive3DView = () => {
+    stillViewerLayer.hidden = true;
+    stillBusyBadge.hidden = true;
+    stage.setLiveRendering(true);
+  };
+
+  const getOrRenderStill = async (
+    v: CameraPresetView,
+    galleryThumb = false,
+  ): Promise<{ dataUrl: string; blob: Blob; width: number; height: number }> => {
+    const existing = stillCache.get(v);
+    if (existing) return existing;
+    const res = await stage.renderSoftShadowStill(v, {
+      width: galleryThumb ? 640 : undefined,
+      height: galleryThumb ? 480 : undefined,
+      samples: galleryThumb ? 12 : 14,
+      format: "image/png",
+    });
+    const entry = { dataUrl: res.dataUrl, blob: res.blob, width: res.width, height: res.height };
+    if (!galleryThumb) {
+      stillCache.set(v, entry);
+    }
+    return entry;
+  };
+
+  const refreshStillOverlay = async () => {
+    if (stageMode !== "still" || isRelaxing || !currentBuilt) {
+      enterLive3DView();
+      return;
+    }
+    const myStillSeq = ++stillRenderSeq;
+    stillViewerLayer.hidden = false;
+    stillBusyBadge.hidden = false;
+    syncCameraBarForMode(currentKnittingMode);
+
+    // Yield one frame so the busy badge paints cleanly before GPU accumulation
+    await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    if (myStillSeq !== stillRenderSeq || stageMode !== "still" || isRelaxing) return;
+
+    try {
+      if (stillSubView === "gallery") {
+        stillSingleWrap.hidden = true;
+        stillGalleryGrid.hidden = false;
+        const views: CameraPresetView[] =
+          currentKnittingMode === "circular"
+            ? ["front", "angled", "back", "top"]
+            : ["front", "angled", "back"];
+
+        stillGalleryGrid.innerHTML = "";
+        for (const v of views) {
+          if (myStillSeq !== stillRenderSeq || stageMode !== "still" || isRelaxing) return;
+          const entry = stillCache.get(v) ?? (await getOrRenderStill(v, false));
+          if (myStillSeq !== stillRenderSeq || stageMode !== "still" || isRelaxing) return;
+
+          const fig = document.createElement("figure");
+          fig.className = "still-card";
+          fig.dataset.stillView = v;
+          const cap = document.createElement("figcaption");
+          cap.textContent = viewLabelForMode(v, currentKnittingMode);
+          const hint = document.createElement("span");
+          hint.className = "sub-label";
+          hint.textContent = "タップで拡大";
+          cap.appendChild(hint);
+          const img = document.createElement("img");
+          img.src = entry.dataUrl;
+          img.alt = `${viewLabelForMode(v, currentKnittingMode)} 静止プレビュー`;
+          fig.append(cap, img);
+          fig.addEventListener("click", () => {
+            activeView = v;
+            stillSubView = v;
+            void refreshStillOverlay();
+          });
+          stillGalleryGrid.appendChild(fig);
+        }
+      } else {
+        stillGalleryGrid.hidden = true;
+        stillSingleWrap.hidden = false;
+        const v = stillSubView;
+        const entry = await getOrRenderStill(v, false);
+        if (myStillSeq !== stillRenderSeq || stageMode !== "still" || isRelaxing) return;
+        stillSingleImg.src = entry.dataUrl;
+        stillSingleImg.alt = `${viewLabelForMode(v, currentKnittingMode)} 静止プレビュー`;
+        const initTag = showingInitial ? "（初期形状）" : "";
+        stillModeHint.textContent = `${viewLabelForMode(v, currentKnittingMode)}${initTag} · 静止表示（誤回転なし）`;
+      }
+      stage.setLiveRendering(false);
+    } finally {
+      if (myStillSeq === stillRenderSeq) {
+        stillBusyBadge.hidden = true;
+      }
+    }
+  };
+
+  const buildGalleryCompositeBlob = async (): Promise<Blob> => {
+    const views: CameraPresetView[] =
+      currentKnittingMode === "circular"
+        ? ["front", "angled", "back", "top"]
+        : ["front", "angled", "back"];
+    const entries: Array<{ view: CameraPresetView; img: HTMLImageElement }> = [];
+    for (const v of views) {
+      const entry = stillCache.get(v) ?? (await getOrRenderStill(v, false));
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = () => reject(new Error("一覧画像の合成に失敗しました。"));
+        im.src = entry.dataUrl;
+      });
+      entries.push({ view: v, img });
+    }
+    const cols = views.length === 4 ? 2 : 3;
+    const rows = Math.ceil(views.length / cols);
+    const tileW = 640;
+    const tileH = 520;
+    const capH = 34;
+    const pad = 16;
+    const c = document.createElement("canvas");
+    c.width = cols * tileW + (cols + 1) * pad;
+    c.height = rows * (tileH + capH) + (rows + 1) * pad;
+    const ctx = c.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable");
+    ctx.fillStyle = "#686b70";
+    ctx.fillRect(0, 0, c.width, c.height);
+
+    entries.forEach(({ view, img }, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const x = pad + col * (tileW + pad);
+      const y = pad + row * (tileH + capH + pad);
+      ctx.fillStyle = "rgba(20, 24, 32, 0.78)";
+      ctx.fillRect(x, y, tileW, capH);
+      ctx.fillStyle = "#eef2f9";
+      ctx.font = "bold 16px sans-serif";
+      ctx.fillText(viewLabelForMode(view, currentKnittingMode), x + 12, y + 22);
+      const scale = Math.min(tileW / img.width, tileH / img.height);
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      ctx.drawImage(img, x + (tileW - dw) * 0.5, y + capH + (tileH - dh) * 0.5, dw, dh);
+    });
+
+    return await new Promise<Blob>((resolve, reject) => {
+      c.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error("一覧PNGの生成に失敗しました。"))),
+        "image/png",
+      );
+    });
   };
 
   const updateCompareButton = () => {
@@ -227,6 +415,10 @@ async function bootstrap(): Promise<void> {
         );
         currentFuzz = nextFuzz;
         stage.setFuzzFibers(nextFuzz);
+        invalidateStillCache();
+        if (stageMode === "still") {
+          void refreshStillOverlay();
+        }
         cacheStatusBadge.textContent = "0ms着せ替え";
         cacheStatusBadge.className = "pill pill-ok";
         mark3DPending(false);
@@ -293,6 +485,10 @@ async function bootstrap(): Promise<void> {
         currentFuzz = fuzz;
         stage.setFuzzFibers(fuzz);
         currentEstimatedYarnLengthM = cached.estimatedYarnLengthM;
+        invalidateStillCache();
+        if (stageMode === "still") {
+          void refreshStillOverlay();
+        }
         cacheStatusBadge.textContent = "0ms着せ替え";
         cacheStatusBadge.className = "pill pill-ok";
         phaseBadge.textContent = "0ms 着せ替え済み";
@@ -320,6 +516,7 @@ async function bootstrap(): Promise<void> {
           fuzz,
           preserveCamera: options.preserveCamera,
         });
+        invalidateStillCache();
 
         const totalSteps = QUALITY_ITERATIONS[activeQuality];
         progressFill.style.width = "100%";
@@ -332,10 +529,17 @@ async function bootstrap(): Promise<void> {
         el("telBuildMs").textContent = `時間: ${(performance.now() - t0).toFixed(1)}ms`;
         updateRelaxButton();
         updateCompareButton();
+        if (stageMode === "still") {
+          void refreshStillOverlay();
+        } else {
+          enterLive3DView();
+        }
         return;
       }
 
-      // Cache MISS: display initial geometry + live blurred halo, run solver & animate in-place
+      // Cache MISS: display live 3D animation while solving, then switch back to Still if selected
+      enterLive3DView();
+      invalidateStillCache();
       currentRelaxedPositions = null;
       currentEstimatedYarnLengthM = resampled.estimatedYarnLengthM;
       const built = buildYarnMesh(resampled, yarn);
@@ -417,6 +621,10 @@ async function bootstrap(): Promise<void> {
 
       updateRelaxButton();
       updateCompareButton();
+      invalidateStillCache();
+      if (stageMode === "still") {
+        void refreshStillOverlay();
+      }
     } catch (err) {
       if (mySeq !== runSeq) return;
       isRelaxing = false;
@@ -506,18 +714,58 @@ async function bootstrap(): Promise<void> {
     const lenM = computeVisibleYarnLengthM(pts, currentPrepared.resampled.isDummy);
     el("telYarnLen").textContent = `${showingInitial ? "初期糸長" : "実測糸長"}: ${lenM.toFixed(2)}m`;
     updateCompareButton();
+    invalidateStillCache();
+    if (stageMode === "still") {
+      void refreshStillOverlay();
+    }
   });
 
-  // Camera presets & snapshot
-  for (const btn of document.querySelectorAll<HTMLButtonElement>("#cameraPresetBar .cam-btn[data-view]")) {
+  // Stage mode toggle (Still vs interactive 3D)
+  modeStillBtn.addEventListener("click", () => {
+    stageMode = "still";
+    if (stillSubView === "top" && currentKnittingMode !== "circular") {
+      stillSubView = "front";
+    }
+    syncCameraBarForMode(currentKnittingMode);
+    if (!isRelaxing && currentBuilt) {
+      void refreshStillOverlay();
+    }
+  });
+
+  mode3DBtn.addEventListener("click", () => {
+    stageMode = "3d";
+    if (stillSubView !== "gallery") {
+      activeView = stillSubView;
+    }
+    syncCameraBarForMode(currentKnittingMode);
+    enterLive3DView();
+    stage.setCameraPreset(activeView, { animate: false });
+  });
+
+  // Camera presets & Gallery & Snapshot
+  for (const btn of document.querySelectorAll<HTMLButtonElement>(
+    "#cameraPresetBar .cam-btn[data-view]",
+  )) {
     btn.addEventListener("click", () => {
-      const v = btn.dataset.view as CameraPresetView;
+      const v = btn.dataset.view as StillSubView;
       if (!v) return;
-      activeView = v;
-      for (const b of document.querySelectorAll<HTMLButtonElement>("#cameraPresetBar .cam-btn[data-view]")) {
-        b.classList.toggle("is-active", b.dataset.view === activeView);
+      if (v === "gallery") {
+        stageMode = "still";
+        stillSubView = "gallery";
+        syncCameraBarForMode(currentKnittingMode);
+        if (!isRelaxing && currentBuilt) {
+          void refreshStillOverlay();
+        }
+        return;
       }
-      stage.setCameraPreset(v, { animate: true });
+      activeView = v;
+      stillSubView = v;
+      syncCameraBarForMode(currentKnittingMode);
+      if (stageMode === "still" && !isRelaxing && currentBuilt) {
+        void refreshStillOverlay();
+      } else {
+        stage.setCameraPreset(v, { animate: true });
+      }
     });
   }
 
@@ -526,13 +774,30 @@ async function bootstrap(): Promise<void> {
     btnSnapshot.disabled = true;
     btnSnapshot.textContent = "📷...";
     try {
-      const blob = await stage.captureSnapshot({ format: "image/png", scale: 1.5 });
+      let blob: Blob;
+      let suffix: string;
+      if (stageMode === "still" && stillSubView === "gallery") {
+        blob = await buildGalleryCompositeBlob();
+        suffix = "gallery";
+      } else if (stageMode === "still") {
+        const res = await stage.renderSoftShadowStill(activeView, {
+          width: 1440,
+          height: 1080,
+          samples: 14,
+          format: "image/png",
+        });
+        blob = res.blob;
+        suffix = activeView;
+      } else {
+        blob = await stage.captureSnapshot({ format: "image/png", scale: 1.5 });
+        suffix = `3d_${activeView}`;
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
       const pId = chartEditor.getCurrentRecordMeta().id || "chart";
       const yId = yarnEditor.getCurrentRecordId() || "yarn";
-      a.download = `keito_${pId}_${yId}_${activeView}.png`;
+      a.download = `keito_${pId}_${yId}_${suffix}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();

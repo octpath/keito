@@ -3042,7 +3042,13 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     $("chartBackImg").hidden = !showBack;
     $("chartTopFigure").hidden = !showTop;
     $("chartTopImg").hidden = !showTop;
-    $("chartModelViewer").hidden = !showGlb;
+    const mv = $("chartModelViewer");
+    mv.hidden = !showGlb;
+    if (showGlb) {
+      mv.cameraOrbit = "0deg 90deg auto";
+      mv.fieldOfView = "22deg";
+      if (typeof mv.jumpCameraToGoal === "function") mv.jumpCameraToGoal();
+    }
     $("chartSwatchPlaceholder").hidden = showMedia || showGlb;
   }
 
@@ -3063,8 +3069,15 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     else $("chartBackImg").removeAttribute("src");
     if (result.top_url) $("chartTopImg").src = withCacheBuster(result.top_url, ts);
     else $("chartTopImg").removeAttribute("src");
-    if (result.glb_url) $("chartModelViewer").setAttribute("src", withCacheBuster(result.glb_url, ts));
-    else $("chartModelViewer").removeAttribute("src");
+    const mv = $("chartModelViewer");
+    if (result.glb_url) {
+      mv.cameraOrbit = "0deg 90deg auto";
+      mv.fieldOfView = "22deg";
+      mv.setAttribute("src", withCacheBuster(result.glb_url, ts));
+      if (typeof mv.jumpCameraToGoal === "function") mv.jumpCameraToGoal();
+    } else {
+      mv.removeAttribute("src");
+    }
     updateChartViewerLabels(result);
     setChartPreviewView(st.activeView);
 

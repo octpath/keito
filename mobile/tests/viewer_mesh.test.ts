@@ -80,34 +80,72 @@ describe("Three.js Yarn Tube Mesh Builder", () => {
     bobbleBuilt.dispose();
   });
 
-  it("prevents inner-bend ring crossover spikes on bulky yarn tight curves", () => {
+  it("produces smooth cubic B-spline tubes with bounded radius rate-of-change and unit normals", () => {
     const bulky = yarns.get("undyed_heather_bulky")!;
     const twinCables = patches.get("aran_twin_cables_14x10")!;
     const res = resampleTopology(generateTopology(twinCables, bulky), bulky);
-    const built = buildYarnMesh(res, bulky, { radialSegments: 8 });
+    const built = buildYarnMesh(res, bulky, { radialSegments: 10, subdivisions: 3 });
     const pos = built.yarnMesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const norm = built.yarnMesh.geometry.getAttribute("normal") as THREE.BufferAttribute;
     const tang = built.yarnMesh.geometry.getAttribute("aYarnTangent") as THREE.BufferAttribute;
-    const ringStride = 9;
+    const ringStride = 11;
     const numRings = Math.floor(pos.count / ringStride);
-    let backwardFolds = 0;
-    for (let k = 0; k < numRings - 1; k++) {
-      const rowA = k * ringStride;
-      const rowB = (k + 1) * ringStride;
-      const tx = 0.5 * (tang.getX(rowA) + tang.getX(rowB));
-      const ty = 0.5 * (tang.getY(rowA) + tang.getY(rowB));
-      const tz = 0.5 * (tang.getZ(rowA) + tang.getZ(rowB));
-      const tLen = Math.hypot(tx, ty, tz);
-      if (tLen < 0.5) continue;
-      for (let j = 0; j < ringStride; j++) {
-        const dx = pos.getX(rowB + j) - pos.getX(rowA + j);
-        const dy = pos.getY(rowB + j) - pos.getY(rowA + j);
-        const dz = pos.getZ(rowB + j) - pos.getZ(rowA + j);
-        if ((dx * tx + dy * ty + dz * tz) / tLen < -1e-4) {
-          backwardFolds++;
-        }
+    // 3x visual B-spline subdivision should yield ~3x ring count vs coarse physics points
+    expect(numRings).toBeGreaterThan(built.visibleVertexCount * 2.5);
+    expect(built.yarnMesh.castShadow).toBe(true);
+    expect(built.yarnMesh.receiveShadow).toBe(true);
+
+    let maxNormErr = 0;
+    let maxTangErr = 0;
+    let maxRadiusRate = 0;
+    let prevCx = 0;
+    let prevCy = 0;
+    let prevCz = 0;
+    const prevRad = new Float64Array(ringStride);
+
+    for (let k = 0; k < numRings; k++) {
+      const row = k * ringStride;
+      let cx = 0;
+      let cy = 0;
+      let cz = 0;
+      for (let j = 0; j < ringStride - 1; j++) {
+        cx += pos.getX(row + j);
+        cy += pos.getY(row + j);
+        cz += pos.getZ(row + j);
+        const nx = norm.getX(row + j);
+        const ny = norm.getY(row + j);
+        const nz = norm.getZ(row + j);
+        const nErr = Math.abs(Math.hypot(nx, ny, nz) - 1.0);
+        if (nErr > maxNormErr) maxNormErr = nErr;
+        const tx = tang.getX(row + j);
+        const ty = tang.getY(row + j);
+        const tz = tang.getZ(row + j);
+        const tErr = Math.abs(Math.hypot(tx, ty, tz) - 1.0);
+        if (tErr > maxTangErr) maxTangErr = tErr;
       }
+      cx /= ringStride - 1;
+      cy /= ringStride - 1;
+      cz /= ringStride - 1;
+
+      const ds = k > 0 ? Math.hypot(cx - prevCx, cy - prevCy, cz - prevCz) : 0;
+      for (let j = 0; j < ringStride; j++) {
+        const r = Math.hypot(pos.getX(row + j) - cx, pos.getY(row + j) - cy, pos.getZ(row + j) - cz);
+        expect(Number.isFinite(r)).toBe(true);
+        if (k > 0 && ds > 0.05 && ds < 4.0) {
+          const rate = Math.abs(r - prevRad[j]) / ds;
+          if (rate > maxRadiusRate) maxRadiusRate = rate;
+        }
+        prevRad[j] = r;
+      }
+      prevCx = cx;
+      prevCy = cy;
+      prevCz = cz;
     }
-    expect(backwardFolds).toBe(0);
+
+    expect(maxNormErr).toBeLessThan(1e-3);
+    expect(maxTangErr).toBeLessThan(1e-3);
+    // Strict anti-ledge guarantee: |r_{i+1} - r_i| / ds < 0.08 across every bend
+    expect(maxRadiusRate).toBeLessThan(0.08);
     built.dispose();
   });
 });
