@@ -4,7 +4,7 @@
  * 3-mode Thickness/Gauge/Mechanics state machine and modular Color controller.
  */
 
-import { createChartEditor } from "/static/chart_editor.js?v=20261211c";
+import { createChartEditor } from "/static/chart_editor.js?v=20261211d";
 
 let chartEditor = null;
 

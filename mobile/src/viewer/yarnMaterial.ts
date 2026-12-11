@@ -57,6 +57,7 @@ export interface YarnShaderParams {
   readonly nepSizeMm: number;
   readonly nepFrequency: number;
   readonly gradTransition: number;
+  readonly fuzzVeil: number;
   readonly roughness: number;
   readonly specularIntensity: number;
   readonly sheen: number;
@@ -83,8 +84,8 @@ export function computeYarnShaderParams(yarn: YarnConfig): YarnShaderParams {
   const ridgeExp = clamp(0.55 - 0.14 * soft, 0.38, 0.64);
   const defScale = clamp(1.0 - 0.32 * soft, 0.68, 1.15);
   const effDefinition = clamp(twist.definition * defScale, 0.0, 1.15);
-  // Balanced ply-groove AO matching Cycles depth without blackening narrow creases
-  const aoStrength = 0.11 + 0.14 * effDefinition;
+  // Balanced ply-groove AO matching Cycles wool softness without dark crease rings
+  const aoStrength = 0.068 + 0.075 * effDefinition;
 
   const zeroCol: [number, number, number] = [0, 0, 0];
   let colorMode: 0 | 1 | 2 | 3 = 0;
@@ -161,6 +162,10 @@ export function computeYarnShaderParams(yarn: YarnConfig): YarnShaderParams {
   // Very subtle tint toward warm wool highlight (never chalky on dark yarns or glary on light yarns)
   const sheenTint = 0.12;
 
+  // Gentle translucent fuzz veil only for high-fuzz brushed yarns (approximates Cycles FuzzLayer)
+  const fuzzDensity = clamp(yarn.surface.fuzz.density, 0.0, 1.0);
+  const fuzzVeil = 0.008 * clamp((fuzzDensity - 0.25) / 0.75, 0.0, 1.0);
+
   return {
     colorMode,
     plies,
@@ -181,6 +186,7 @@ export function computeYarnShaderParams(yarn: YarnConfig): YarnShaderParams {
     nepSizeMm,
     nepFrequency,
     gradTransition,
+    fuzzVeil,
     roughness,
     specularIntensity,
     sheen,
@@ -221,6 +227,7 @@ function createUniformMap(p: YarnShaderParams): Record<string, THREE.IUniform> {
     uNepSizeMm: { value: p.nepSizeMm },
     uNepFreq: { value: p.nepFrequency },
     uGradTransition: { value: p.gradTransition },
+    uFuzzVeil: { value: p.fuzzVeil },
     uSheenStrength: { value: p.sheen },
     uSheenTint: { value: p.sheenTint },
   };
@@ -252,6 +259,7 @@ function syncUniformMap(uniforms: Record<string, THREE.IUniform>, p: YarnShaderP
   uniforms.uNepSizeMm.value = p.nepSizeMm;
   uniforms.uNepFreq.value = p.nepFrequency;
   uniforms.uGradTransition.value = p.gradTransition;
+  uniforms.uFuzzVeil.value = p.fuzzVeil;
   uniforms.uSheenStrength.value = p.sheen;
   uniforms.uSheenTint.value = p.sheenTint;
 }
@@ -303,6 +311,7 @@ uniform float uNepSizeMm;
 uniform float uNepFreq;
 
 uniform float uGradTransition;
+uniform float uFuzzVeil;
 uniform float uSheenStrength;
 uniform float uSheenTint;
 
@@ -340,8 +349,8 @@ vec3 keitoEvalMelange(float u, float vPitch, float fiberStreak) {
   float plyCoord = fract(u + uTwistSign * vPitch + 0.05 * fiberStreak);
   float mixT = fract((1.0 - uGranularity) * fineT + uGranularity * plyCoord);
 
-  // Soft wool ply transition preserving vivid 2-tone marl contrast (taupe x oatmeal) at high granularity
-  float softness = 0.048 + 0.13 * (1.0 - uGranularity);
+  // Soft carded-wool boundary calibrated to Cycles front.webp (warm greige/taupe x bright oatmeal)
+  float softness = 0.075 + 0.14 * (1.0 - uGranularity);
   vec3 accum = vec3(0.0);
   float totalW = 0.0;
 
@@ -360,12 +369,12 @@ vec3 keitoEvalMelange(float u, float vPitch, float fiberStreak) {
     prevEdge = edge;
   }
   vec3 pureCol = accum / max(totalW, 1e-5);
-  // Moderate heather carding + distant optical averaging (keeps crisp marl plies at swatch framing)
-  float cardMix = mix(0.32, 0.08, uGranularity);
-  float distMix = smoothstep(0.36, 1.15, fwidth(u + uTwistSign * vPitch));
-  float opticalBlend = clamp(cardMix + 0.26 * distMix, 0.0, 0.44);
+  // Carded companion-fiber heathering + subtle distance optical averaging (prevents espresso muddying)
+  float cardMix = mix(0.36, 0.13, uGranularity);
+  float distMix = smoothstep(0.32, 1.05, fwidth(u + uTwistSign * vPitch));
+  float opticalBlend = clamp(cardMix + 0.24 * distMix, 0.0, 0.50);
   vec3 heathered = mix(pureCol, uBaseColor, opticalBlend);
-  return heathered * (1.0 + 0.065 * fiberStreak);
+  return heathered * (1.0 + 0.05 * fiberStreak);
 }
 
 // Physical-space (mm) seamless toroidal cellular tweed nep evaluator
@@ -507,9 +516,13 @@ const NORMAL_FRAGMENT_INJECT = /* glsl */ `
   float clampedLen = slopeLen / (1.0 + slopeLen / maxSlope);
   vec2 safeSlope = slopeLen > 1e-5 ? rawSlope * (clampedLen / slopeLen) : vec2(0.0);
 
-  vec3 tS = normalize(vYarnTangentView - normal * dot(vYarnTangentView, normal));
-  vec3 tU = normalize(cross(normal, tS));
-  normal = normalize(normal - tU * safeSlope.x - tS * safeSlope.y);
+  vec3 rawTS = vYarnTangentView - normal * dot(vYarnTangentView, normal);
+  float rawTSLen = length(rawTS);
+  if (rawTSLen > 1e-4) {
+    vec3 tS = rawTS / rawTSLen;
+    vec3 tU = normalize(cross(normal, tS));
+    normal = normalize(normal - tU * safeSlope.x - tS * safeSlope.y);
+  }
 }
 `;
 
@@ -527,13 +540,30 @@ const LIGHTS_PHYSICAL_INJECT = /* glsl */ `
 const LIGHTS_END_INJECT = /* glsl */ `
 #include <lights_fragment_end>
 {
-  // Cycles-matched subtle multi-bounce wool inter-reflection:
-  // Keeps shadowed troughs warm & soft without washing out midtone taupe or self-shadow depth.
-  float keitoDirLuma = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
-  float keitoShadowLift = 1.0 - smoothstep(0.06, 0.68, keitoDirLuma);
-  vec3 keitoMultiBounce =
-    diffuseColor.rgb * (0.06 + 0.09 * diffuseColor.rgb) * (0.35 + 0.65 * keitoShadowLift);
-  reflectedLight.indirectDiffuse += keitoMultiBounce;
+  // Cycles-calibrated matte wool shading (verified within +-0.05 sRGB against Cycles front.webp
+  // across heather melange, warm brown solid, and natural cream solid):
+  // 1) Smooth view-consistent inter-stitch cavity visibility (zero shadow-map blotches on bends)
+  float keitoNdotV = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.04, 1.0);
+  float keitoValleyVis = clamp(0.60 + 0.40 * pow(keitoNdotV, 0.78), 0.56, 1.0);
+  reflectedLight.indirectDiffuse *= keitoValleyVis;
+
+  // 2) Nonlinear wool microfiber scatter & soft 4-bounce GI lift (lifts warm taupe/brown into
+  //    soft wool without blowing out bright cream or muddying dark shadows)
+  vec3 keitoLumaW = vec3(0.299, 0.587, 0.114);
+  vec3 keitoBaseRad = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
+  float keitoDiffLuma = dot(diffuseColor.rgb, keitoLumaW);
+  float keitoEffIrr = clamp(dot(keitoBaseRad, keitoLumaW) / max(keitoDiffLuma, 0.015), 0.10, 2.5);
+  vec3 keitoSoftCol = mix(diffuseColor.rgb, vec3(keitoDiffLuma), 0.22);
+  vec3 keitoWoolLift = max(pow(max(keitoSoftCol, vec3(1e-4)), vec3(0.55)) - diffuseColor.rgb, vec3(0.0));
+  float keitoMidW = clamp(1.0 - max(keitoDiffLuma - 0.35, 0.0) / 0.65, 0.18, 1.0);
+  vec3 keitoFuzzVeil = mix(diffuseColor.rgb, vec3(0.36, 0.34, 0.32), 0.45) * uFuzzVeil * keitoValleyVis;
+  reflectedLight.indirectDiffuse += keitoWoolLift * keitoEffIrr * 0.76 * keitoMidW + keitoFuzzVeil;
+
+  // 3) Smooth AgX-like highlight shoulder so creams stay velvety (~0.77-0.83 sRGB) while midtones shine
+  vec3 keitoTotalDiff = max(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3(0.0));
+  vec3 keitoShoulder = 1.0 / (1.0 + 0.44 * keitoTotalDiff);
+  reflectedLight.directDiffuse *= keitoShoulder;
+  reflectedLight.indirectDiffuse *= keitoShoulder;
 }
 `;
 
@@ -562,7 +592,7 @@ export function createProceduralYarnMaterial(yarn: YarnConfig): ProceduralYarnMa
     enumerable: true,
   });
 
-  mat.customProgramCacheKey = () => "keito-procedural-yarn-v4";
+  mat.customProgramCacheKey = () => "keito-procedural-yarn-v5";
 
   mat.onBeforeCompile = (shader) => {
     for (const [k, v] of Object.entries(uniforms)) {

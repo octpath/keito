@@ -1177,7 +1177,7 @@ export function computePhysicsCacheKey(
     .join("\n");
 
   const payload = [
-    "v7",
+    "v8",
     patch.knittingMode,
     patch.bottomEdge,
     patch.topEdge,

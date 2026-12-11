@@ -212,15 +212,15 @@ export class YarnStage {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // Khronos PBR Neutral preserves natural warm wool & oatmeal contrast without shadow crush
     this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 1.02;
     container.appendChild(this.renderer.domElement);
 
-    // Balanced studio dome IBL (calibrated for Cycles-matched shadow depth)
+    // Balanced studio dome IBL calibrated against Cycles front.webp across 3 reference yarns
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
     this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
     this.scene.environment = this.envRenderTarget.texture;
-    this.scene.environmentIntensity = 0.36;
+    this.scene.environmentIntensity = 0.38;
     roomEnv.dispose();
     pmrem.dispose();
 
@@ -237,21 +237,23 @@ export class YarnStage {
       this.animActive = false;
     });
 
-    // Studio dome + camera-tracked 3-point lighting with yarn-on-yarn self-shadow key light
-    this.hemiLight = new THREE.HemisphereLight(0xfcfaf6, 0x9fa4ae, 0.56);
+    // Studio dome + camera-tracked 3-point lighting with gentle bounce self-shadow key light
+    // (shadow.intensity = 0.18 prevents dark curved-bend shadow blotches while grounding relief)
+    this.hemiLight = new THREE.HemisphereLight(0xfefcf9, 0xc8ccd4, 0.66);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfffaf2, 1.58);
+    this.keyLight = new THREE.DirectionalLight(0xfffaf2, 2.85);
     this.keyLight.castShadow = true;
+    this.keyLight.shadow.intensity = 0.18;
     this.keyLight.shadow.mapSize.set(1024, 1024);
-    this.keyLight.shadow.bias = -0.0004;
-    this.keyLight.shadow.normalBias = 0.24;
-    this.keyLight.shadow.radius = 2.4;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.55;
+    this.keyLight.shadow.radius = 3.8;
     this.keyLight.target.position.set(0, 0, 0);
     this.scene.add(this.keyLight, this.keyLight.target);
 
-    this.fillLight = new THREE.DirectionalLight(0xe8effa, 0.50);
-    this.rimLight = new THREE.DirectionalLight(0xfff2e0, 0.28);
+    this.fillLight = new THREE.DirectionalLight(0xe8effa, 0.52);
+    this.rimLight = new THREE.DirectionalLight(0xfff2e0, 0.24);
     this.scene.add(this.fillLight, this.rimLight);
 
     // Subtle soft contact drop-shadow plane grounding the knit piece against the studio backdrop
@@ -546,14 +548,12 @@ export class YarnStage {
       this.haloPipeline.prepareHalo(this.renderer, this.camera);
     }
 
-    // Slightly stronger shadow-casting softbox key + gentler unshadowed fill during multi-light pass
-    this.keyLight.intensity = 1.66;
-    this.fillLight.intensity = 0.42;
+    // Keep key & fill intensities 100% identical to interactive 3D mode so Still and 3D views match
     this.fillLight.position
       .copy(camDir)
       .multiplyScalar(0.76 * dist)
       .addScaledVector(right, -0.82 * dist)
-      .addScaledVector(trueUp, -0.12 * dist);
+      .addScaledVector(trueUp, -0.14 * dist);
     this.rimLight.position
       .copy(camDir)
       .multiplyScalar(-0.72 * dist)

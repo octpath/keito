@@ -605,8 +605,10 @@ def _build_yarn_material(
     img_albedo.colorspace_settings.name = "sRGB"
     img_albedo.pack()
     if for_glb:
-        # Lift sRGB albedo gently for single-bounce real-time IBL (<model-viewer> neutral env)
-        # so dark-brown & taupe wool hues match Cycles 4-bounce diffuse GI without white glare.
+        # Cycles-calibrated albedo adaptation for single-bounce real-time IBL (<model-viewer>):
+        # 1) Optical wool carding blend toward texture mean linear color (approximates Cycles
+        #    fuzz + SSS + 4-bounce fiber mixing so dark melange plies stay soft greige/taupe).
+        # 2) Shouldered dark/midtone wool GI lift (raises brown/taupe without blowing out cream).
         w_img, h_img = img_albedo.size[0], img_albedo.size[1]
         glb_img = bpy.data.images.new(
             name="KEITO_Albedo_GLB",
@@ -620,7 +622,37 @@ def _build_yarn_material(
         img_albedo.pixels.foreach_get(px)
         px4 = px.reshape(-1, 4)
         rgb_srgb = np.clip(px4[:, :3], 0.0, 1.0)
-        px4[:, :3] = np.clip(np.power(rgb_srgb, 0.88) * 1.04 + 0.015, 0.0, 1.0)
+        lin = np.where(
+            rgb_srgb <= 0.04045,
+            rgb_srgb / 12.92,
+            np.power((rgb_srgb + 0.055) / 1.055, 2.4),
+        ).astype(np.float32)
+
+        fuzz_d = float(yarn_dict.get("surface", {}).get("fuzz", {}).get("density", 0.0))
+        high_fuzz = float(np.clip((fuzz_d - 0.25) / 0.75, 0.0, 1.0))
+        is_melange = yarn_dict.get("color", {}).get("pattern") == "melange"
+        card_blend = (0.20 + 0.05 * high_fuzz) if is_melange else (0.06 + 0.06 * high_fuzz)
+        mean_lin = np.mean(lin, axis=0, keepdims=True)
+        lin_card = (1.0 - card_blend) * lin + card_blend * mean_lin
+
+        luma_lin = (0.2126 * lin_card[:, 0] + 0.7152 * lin_card[:, 1] + 0.0722 * lin_card[:, 2])[
+            :, None
+        ]
+        soft_lin = 0.80 * lin_card + 0.20 * luma_lin
+        lift = np.maximum(np.power(np.maximum(soft_lin, 1e-5), 0.54) - lin_card, 0.0)
+        mid_w = np.clip(1.0 - np.maximum(luma_lin - 0.30, 0.0) / 0.65, 0.0, 1.0)
+        boosted = lin_card + (0.72 + 0.12 * high_fuzz) * mid_w * lift
+        lin_glb = np.clip(boosted / (1.0 + 0.30 * boosted), 0.0, 0.86)
+
+        px4[:, :3] = np.clip(
+            np.where(
+                lin_glb <= 0.0031308,
+                12.92 * lin_glb,
+                1.055 * np.power(np.maximum(lin_glb, 1e-6), 1.0 / 2.4) - 0.055,
+            ),
+            0.0,
+            1.0,
+        )
         glb_img.pixels.foreach_set(px4.ravel())
         glb_img.pack()
         tex_albedo.image = glb_img
