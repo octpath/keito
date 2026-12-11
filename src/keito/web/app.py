@@ -37,6 +37,15 @@ from keito.web.jobs import SwatchJobManager
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
+class NoCacheStaticFiles(StaticFiles):
+    """Serve frontend static assets with `Cache-Control: no-cache` so reloads pick up edits."""
+
+    async def get_response(self, path: str, scope: Any) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
+
+
 class ValidateYarnRequest(BaseModel):
     yarn: dict[str, Any]
     patch_id: str | None = None
@@ -165,14 +174,14 @@ def create_app(
     app.state.job_manager = jobs
 
     if STATIC_DIR.is_dir():
-        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+        app.mount("/static", NoCacheStaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:
         index_html = STATIC_DIR / "index.html"
         if not index_html.is_file():
             raise HTTPException(status_code=500, detail="Frontend static assets not found.")
-        return FileResponse(index_html)
+        return FileResponse(index_html, headers={"Cache-Control": "no-cache, must-revalidate"})
 
     @app.get("/assets/{asset_path:path}", include_in_schema=False)
     async def serve_preview_asset(asset_path: str) -> FileResponse:

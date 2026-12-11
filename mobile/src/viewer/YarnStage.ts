@@ -107,7 +107,7 @@ export class YarnStage {
     this.renderer.setSize(w, h);
     // Khronos PBR Neutral preserves natural bright oatmeal & warm wool hues without ACES shadow crush
     this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 1.04;
     container.appendChild(this.renderer.domElement);
 
     // Soft dome IBL simulates Cycles multi-bounce wool illumination inside stitch valleys
@@ -115,7 +115,7 @@ export class YarnStage {
     const roomEnv = new RoomEnvironment();
     this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
     this.scene.environment = this.envRenderTarget.texture;
-    this.scene.environmentIntensity = 0.45;
+    this.scene.environmentIntensity = 0.58;
     roomEnv.dispose();
     pmrem.dispose();
 
@@ -133,12 +133,12 @@ export class YarnStage {
     });
 
     // Soft wrap studio dome + balanced camera-tracked 3-point lighting
-    const hemi = new THREE.HemisphereLight(0xfcfaf7, 0xb8bcc4, 0.96);
+    const hemi = new THREE.HemisphereLight(0xfefcf9, 0xc8ccd4, 1.08);
     this.scene.add(hemi);
 
-    this.keyLight = new THREE.DirectionalLight(0xfffbf4, 1.16);
-    this.fillLight = new THREE.DirectionalLight(0xe8effa, 0.56);
-    this.rimLight = new THREE.DirectionalLight(0xfff5e6, 0.34);
+    this.keyLight = new THREE.DirectionalLight(0xfffbf4, 1.24);
+    this.fillLight = new THREE.DirectionalLight(0xeef3fb, 0.66);
+    this.rimLight = new THREE.DirectionalLight(0xfff5e6, 0.32);
     this.scene.add(this.keyLight, this.fillLight, this.rimLight);
 
     // Subtle soft contact drop-shadow plane grounding the knit piece against the studio backdrop

@@ -308,13 +308,13 @@ def resample_topology(
             target_float = 0.92 * topology.pitch_x
             rest_lengths[seg_idx] = max(0.15 * r0, l_init * (target_float / g_tot))
         elif g_kind == "cast_on":
-            # Crisp braided foundation cord matching local stitch gauge width (no flare or pinch).
-            rest_lengths[seg_idx] = max(0.18 * r0, 0.93 * l_init)
+            # Braided foundation cord calibrated to track body width cleanly (no flare or pinch).
+            rest_lengths[seg_idx] = max(0.18 * r0, 0.94 * l_init)
         elif g_kind == "cast_on_join":
-            rest_lengths[seg_idx] = max(0.18 * r0, 0.98 * l_init)
+            rest_lengths[seg_idx] = max(0.18 * r0, 0.92 * l_init)
         elif g_kind == "bind_off":
-            # Crisp 2-legged PSSO horizontal chain matching local stitch gauge width (no flare).
-            rest_lengths[seg_idx] = max(0.18 * r0, 0.88 * l_init)
+            # 2-legged PSSO horizontal chain calibrated to track body width without flare or pinch.
+            rest_lengths[seg_idx] = max(0.18 * r0, 1.00 * l_init)
         elif g_kind == "crown_gather":
             # Drawstring is already generated at compact `r_apex`; mild tension keeps it snug
             # without collapsing into an interior yarn ball.
@@ -326,8 +326,11 @@ def resample_topology(
             # on horizontal circular rims.
             rest_lengths[seg_idx] = max(0.20 * r0, 1.12 * l_init)
         else:
-            # Selvedge turn
-            rest_lengths[seg_idx] = max(0.15 * r0, 0.92 * l_init)
+            # Selvedge turn: keep visible finished-edge turns taut so alternating k/p selvedges
+            # stay aligned with the outer stitch column instead of bowing outward.
+            is_vis_selv = (not out_dummy[seg_idx]) and (not out_dummy[seg_idx + 1])
+            selv_scale = 0.58 if is_vis_selv else 0.92
+            rest_lengths[seg_idx] = max(0.15 * r0, selv_scale * l_init)
 
     radii_mm = compute_slub_radii(arc_lengths, yarn)
     if yarn.thickness.slub.affect_physics and yarn.thickness.slub.is_enabled:

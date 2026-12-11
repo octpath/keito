@@ -79,4 +79,35 @@ describe("Three.js Yarn Tube Mesh Builder", () => {
     expect(bobbleBuilt.group.children.length).toBe(2);
     bobbleBuilt.dispose();
   });
+
+  it("prevents inner-bend ring crossover spikes on bulky yarn tight curves", () => {
+    const bulky = yarns.get("undyed_heather_bulky")!;
+    const twinCables = patches.get("aran_twin_cables_14x10")!;
+    const res = resampleTopology(generateTopology(twinCables, bulky), bulky);
+    const built = buildYarnMesh(res, bulky, { radialSegments: 8 });
+    const pos = built.yarnMesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const tang = built.yarnMesh.geometry.getAttribute("aYarnTangent") as THREE.BufferAttribute;
+    const ringStride = 9;
+    const numRings = Math.floor(pos.count / ringStride);
+    let backwardFolds = 0;
+    for (let k = 0; k < numRings - 1; k++) {
+      const rowA = k * ringStride;
+      const rowB = (k + 1) * ringStride;
+      const tx = 0.5 * (tang.getX(rowA) + tang.getX(rowB));
+      const ty = 0.5 * (tang.getY(rowA) + tang.getY(rowB));
+      const tz = 0.5 * (tang.getZ(rowA) + tang.getZ(rowB));
+      const tLen = Math.hypot(tx, ty, tz);
+      if (tLen < 0.5) continue;
+      for (let j = 0; j < ringStride; j++) {
+        const dx = pos.getX(rowB + j) - pos.getX(rowA + j);
+        const dy = pos.getY(rowB + j) - pos.getY(rowA + j);
+        const dz = pos.getZ(rowB + j) - pos.getZ(rowA + j);
+        if ((dx * tx + dy * ty + dz * tz) / tLen < -1e-4) {
+          backwardFolds++;
+        }
+      }
+    }
+    expect(backwardFolds).toBe(0);
+    built.dispose();
+  });
 });

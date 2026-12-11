@@ -626,20 +626,17 @@ def _build_yarn_material(
     twist_def = float(twist.get("definition", 0.6))
 
     if for_glb:
-        # Matte textile glTF 2.0 calibration for real-time viewers (<model-viewer> / WebGL):
-        # high roughness, zero metallic, suppressed dielectric specular, and gentle normal relief.
-        glb_roughness = max(0.88, min(0.97, 0.84 + 0.14 * roughness))
-        normal_map.inputs["Strength"].default_value = 0.40 + 0.28 * min(1.0, max(0.0, twist_def))
+        # Matte wool glTF 2.0 calibration for real-time viewers (<model-viewer> / WebGL):
+        # disable Charlie sheen (prevents white satin rim glow), suppress dielectric specular,
+        # keep high matte roughness (0.96..1.0), and apply gentle tangent normal relief.
+        glb_roughness = max(0.96, min(1.0, 0.94 + 0.06 * roughness))
+        normal_map.inputs["Strength"].default_value = 0.36 + 0.24 * min(1.0, max(0.0, twist_def))
         bsdf.inputs["Metallic"].default_value = 0.0
         bsdf.inputs["Roughness"].default_value = glb_roughness
         if "Specular IOR Level" in bsdf.inputs:
-            bsdf.inputs["Specular IOR Level"].default_value = 0.10
+            bsdf.inputs["Specular IOR Level"].default_value = 0.04
         if "Sheen Weight" in bsdf.inputs:
-            bsdf.inputs["Sheen Weight"].default_value = min(0.42, sheen * 0.60)
-        if "Sheen Roughness" in bsdf.inputs:
-            bsdf.inputs["Sheen Roughness"].default_value = max(
-                0.76, min(0.96, 0.70 + 0.24 * glb_roughness)
-            )
+            bsdf.inputs["Sheen Weight"].default_value = 0.0
     else:
         normal_map.inputs["Strength"].default_value = 0.65 + 0.55 * twist_def
         bsdf.inputs["Roughness"].default_value = roughness
@@ -648,7 +645,7 @@ def _build_yarn_material(
         if "Sheen Roughness" in bsdf.inputs:
             bsdf.inputs["Sheen Roughness"].default_value = min(1.0, 0.38 + 0.42 * roughness)
     is_gradient = yarn_dict.get("color", {}).get("pattern") == "gradient"
-    if "Sheen Tint" in bsdf.inputs and not is_gradient:
+    if (not for_glb) and "Sheen Tint" in bsdf.inputs and not is_gradient:
         tr, tg, tb = _yarn_tint_linear(yarn_dict)
         bsdf.inputs["Sheen Tint"].default_value = (tr, tg, tb, 1.0)
 
@@ -668,9 +665,8 @@ def _build_yarn_material(
         nt.links.new(vcol.outputs["Color"], mix_col.inputs[7])
         nt.links.new(mix_col.outputs[2], bsdf.inputs["Base Color"])
 
-        # Drive Sheen Tint from the local vertex color (gently lifted toward warm mid-gray)
-        # so dark dyed sections stay rich and saturated instead of getting whitewashed.
-        if "Sheen Tint" in bsdf.inputs:
+        # Drive Sheen Tint from the local vertex color (Cycles only; GLB disables sheen).
+        if (not for_glb) and "Sheen Tint" in bsdf.inputs:
             sheen_mix = nt.nodes.new("ShaderNodeMix")
             sheen_mix.data_type = "RGBA"
             sheen_mix.blend_type = "MIX"

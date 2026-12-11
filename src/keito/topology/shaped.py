@@ -1201,8 +1201,12 @@ def generate_shaped_or_circular_topology(
             if not co_ltr:
                 unit_specs.reverse()
                 if step_co == 0:
-                    # Tuck the cast-on starting end neatly inside the bottom-right corner.
-                    unit_specs[0] = (u + 0.20 * du, -0.34, -0.55 * s * depth_z)
+                    # Start flat cast-on cleanly at col N's outer-right shoulder without a
+                    # dangling bottom tail (keeps left/right symmetry and eliminates corner knob).
+                    unit_specs = [
+                        (u + 0.38 * du, -0.22, +0.65 * s * depth_z),
+                        *unit_specs[2:],
+                    ]
             for u_v, v_v, n_v in unit_specs:
                 cx, cy, cz = mapper.to_xyz(u_v, v_v, n_v)
                 co_pts.append(
@@ -1247,8 +1251,8 @@ def generate_shaped_or_circular_topology(
             )
         else:
             tx, ty, tz = mapper.to_xyz(
-                first_node.u - 0.54 * first_node.du_unit,
-                -0.30,
+                first_node.u - 0.40 * first_node.du_unit,
+                -0.28,
                 -0.55 * s0 * depth_z,
             )
             co_pts.append(
@@ -1279,9 +1283,9 @@ def generate_shaped_or_circular_topology(
         bo_pts: list[_PointRecord] = []
         v_base = top_nodes[0].v
         v_top = v_base + 1.0
-        # Horizontal PSSO chain ridge sitting cleanly atop Row H's crowns (v_crown = v_top + 0.28).
-        v_bo = v_top + 0.50
-        n_bo = 1.08 * depth_z
+        # Compact PSSO chain ridge sitting cleanly atop Row H's crowns (v_crown = v_top + 0.28).
+        v_bo = v_top + 0.46
+        n_bo = 0.96 * depth_z
 
         # Circular mode: always LTR around 360° with inner-wall BOR step-up.
         # Flat mode: traverse opposite to final row so working yarn flows continuously around edge.
@@ -1316,10 +1320,10 @@ def generate_shaped_or_circular_topology(
         else:
             side_tag = "left" if bo_ltr else "right"
             s_start = float(_stitch_sign(start_node.stitch))
-            edge_u = start_node.u - 0.54 * d * start_node.du_unit
+            edge_u = start_node.u - 0.36 * d * start_node.du_unit
             for v_turn, n_turn in (
-                (v_base + 0.35, -s_start * depth_z),
-                (v_top - 0.16, -s_start * depth_z),
+                (v_base + 0.38, -s_start * depth_z),
+                (v_top - 0.08, -s_start * depth_z),
             ):
                 tx, ty, tz = mapper.to_xyz(edge_u, v_turn, n_turn)
                 bo_pts.append(
@@ -1346,52 +1350,65 @@ def generate_shaped_or_circular_topology(
             du = node.du_unit
             u_next = u + d * du
             s = float(_stitch_sign(node.stitch))
+            s_next = (
+                float(_stitch_sign(ordered_bo[(step_idx + 1) % n_stitches].stitch))
+                if (is_circular or step_idx + 1 < n_stitches)
+                else s
+            )
+            # Follow the fabric's natural rib/cable Z-corrugation gently (`±0.42*dz`) while
+            # ramping smoothly across `u -> u_next` so the horizontal PSSO chain never flattens
+            # and unfolds Row H's rib/cable draw-in AND never jumps abruptly between k and p.
+            z_k = 0.42 * s * depth_z
+            z_n = 0.42 * s_next * depth_z
+            z_mid = 0.5 * (z_k + z_n)
             is_last_flat = (not is_circular) and (step_idx == n_stitches - 1)
+            entry_u = u - (0.46 if (not is_circular and step_idx == 0) else 0.30) * d * du
             if is_last_flat:
                 # Final flat bind-off stitch: emerges through L_{last} & B_{last-1}'s eyelet,
-                # closes a compact horizontal loop cleanly above B_{last-1}'s U-turn rim and
-                # strictly inside the outer corner silhouette, returns through L_{last}, and
-                # tucks the cut tail inward & behind Row H.
+                # closes a compact horizontal loop aligned flush with the outer column silhouette,
+                # returns through L_{last}, and tucks the cut tail inward & behind Row H.
                 link_specs = [
-                    (u - 0.42 * d * du, v_top - 0.16, -s * depth_z),
-                    (u - 0.155 * d * du, v_top - 0.10, -s * depth_z),
-                    (u - 0.155 * d * du, v_top + 0.14, +s * depth_z),
-                    (u - 0.12 * d * du, v_bo - 0.02, 0.0),
-                    (u + 0.00 * d * du, v_bo + 0.24, +0.62 * depth_z),
-                    (u + 0.18 * d * du, v_bo + 0.24, +0.76 * depth_z),
-                    (u + 0.24 * d * du, v_bo + 0.22, 0.0),
-                    (u + 0.18 * d * du, v_bo + 0.24, -0.76 * depth_z),
-                    (u + 0.04 * d * du, v_bo + 0.22, -0.60 * depth_z),
-                    (u + 0.12 * d * du, v_bo - 0.02, 0.0),
-                    (u + 0.155 * d * du, v_top + 0.14, +s * depth_z),
-                    (u + 0.155 * d * du, v_top - 0.10, -s * depth_z),
-                    (u - 0.18 * d * du, v_top - 0.26, -1.55 * depth_z),
+                    (entry_u, v_top - 0.04, -s * depth_z),
+                    (u - 0.145 * d * du, v_top - 0.04, -s * depth_z),
+                    (u - 0.145 * d * du, v_top + 0.16, +s * depth_z),
+                    (u - 0.11 * d * du, v_bo - 0.02, z_k),
+                    (u + 0.06 * d * du, v_bo + 0.22, z_k + 0.58 * depth_z),
+                    (u + 0.44 * d * du, v_bo + 0.22, z_k + 0.72 * depth_z),
+                    (u + 0.54 * d * du, v_bo + 0.20, z_k),
+                    (u + 0.44 * d * du, v_bo + 0.22, z_k - 0.72 * depth_z),
+                    (u + 0.08 * d * du, v_bo + 0.20, z_k - 0.56 * depth_z),
+                    (u + 0.11 * d * du, v_bo - 0.02, z_k),
+                    (u + 0.145 * d * du, v_top + 0.16, +s * depth_z),
+                    (u + 0.145 * d * du, v_top - 0.04, -s * depth_z),
+                    (u - 0.16 * d * du, v_top - 0.22, -1.50 * depth_z),
                 ]
             else:
-                # Authentic 2-legged PSSO chain loop B_k:
+                # Compact 2-legged PSSO chain loop B_k:
                 # 1) Rises through Row H stitch L_k on its open +s side & threads up through
-                #    previous link B_{k-1}'s horizontal eyelet at n = 0.
-                # 2) Crests cleanly over B_{k-1}'s eyelet rim and lays horizontally toward u_next
-                #    with front (+n_bo) & back (-n_bo) legs forming an eyelet around u_next.
-                # 3) Returns down through B_{k-1}'s eyelet & L_k's arch to Row H's sinker.
+                #    previous link B_{k-1}'s horizontal eyelet at z_k.
+                # 2) Crests over B_{k-1}'s eyelet rim and lays horizontally toward u_next (ramping
+                #    smoothly z_k -> z_n) with front (+n_bo) & back (-n_bo) legs enclosing B_{k+1}.
+                # 3) Returns down through B_{k-1}'s eyelet & L_k's arch to Row H's upper sinker.
+                is_first_flat = (not is_circular) and (step_idx == 0)
+                crest_u0 = u - 0.44 * d * du if is_first_flat else u + 0.04 * d * du
                 link_specs = [
-                    (u - 0.42 * d * du, v_top - 0.16, -s * depth_z),
-                    (u - 0.155 * d * du, v_top - 0.10, -s * depth_z),
-                    (u - 0.155 * d * du, v_top + 0.14, +s * depth_z),
-                    (u - 0.12 * d * du, v_bo - 0.02, 0.0),
-                    (u + 0.06 * d * du, v_bo + 0.22, +0.62 * depth_z),
-                    (u + 0.36 * d * du, v_bo + 0.18, +n_bo),
-                    (u_next - 0.06 * d * du, v_bo + 0.00, +n_bo),
-                    (u_next + 0.22 * d * du, v_bo - 0.02, +0.84 * depth_z),
-                    (u_next + 0.30 * d * du, v_bo - 0.02, 0.0),
-                    (u_next + 0.22 * d * du, v_bo - 0.02, -0.84 * depth_z),
-                    (u_next - 0.06 * d * du, v_bo + 0.00, -n_bo),
-                    (u + 0.36 * d * du, v_bo + 0.18, -n_bo),
-                    (u + 0.14 * d * du, v_bo + 0.20, -0.58 * depth_z),
-                    (u + 0.14 * d * du, v_bo - 0.02, 0.0),
-                    (u + 0.155 * d * du, v_top + 0.14, +s * depth_z),
-                    (u + 0.155 * d * du, v_top - 0.10, -s * depth_z),
-                    (u + 0.42 * d * du, v_top - 0.16, -s * depth_z),
+                    (entry_u, v_top - 0.04, -s * depth_z),
+                    (u - 0.145 * d * du, v_top - 0.04, -s * depth_z),
+                    (u - 0.145 * d * du, v_top + 0.16, +s * depth_z),
+                    (u - (0.24 if is_first_flat else 0.11) * d * du, v_bo - 0.02, z_k),
+                    (crest_u0, v_bo + 0.20, z_k + 0.58 * depth_z),
+                    (u + 0.30 * d * du, v_bo + 0.16, z_mid + n_bo),
+                    (u_next - 0.10 * d * du, v_bo + 0.00, z_n + n_bo),
+                    (u_next + 0.20 * d * du, v_bo - 0.02, z_n + 0.80 * depth_z),
+                    (u_next + 0.27 * d * du, v_bo - 0.02, z_n),
+                    (u_next + 0.20 * d * du, v_bo - 0.02, z_n - 0.80 * depth_z),
+                    (u_next - 0.10 * d * du, v_bo + 0.00, z_n - n_bo),
+                    (u + 0.30 * d * du, v_bo + 0.16, z_mid - n_bo),
+                    (u + 0.12 * d * du, v_bo + 0.18, z_k - 0.56 * depth_z),
+                    (u + 0.12 * d * du, v_bo - 0.02, z_k),
+                    (u + 0.145 * d * du, v_top + 0.16, +s * depth_z),
+                    (u + 0.145 * d * du, v_top - 0.04, -s * depth_z),
+                    (u + 0.30 * d * du, v_top - 0.04, -s * depth_z),
                 ]
             for u_v, v_v, n_v in link_specs:
                 bx, by, bz = mapper.to_xyz(u_v, v_v, n_v)

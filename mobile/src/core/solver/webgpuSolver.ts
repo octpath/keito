@@ -71,7 +71,7 @@ struct StepUniform {
   numBorFirstPts: u32,
   numBorLastPts: u32,
   numBoLevelY: u32,
-  _pad1: u32,
+  groupAxis: u32,
 
   r0: f32,
   invR: f32,
@@ -761,7 +761,7 @@ fn csBorAccumFirst(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (k >= u.numBorFirstPts) { return; }
   let pt = borFirstPtRid[k * 2u];
   let rid = borFirstPtRid[k * 2u + 1u];
-  addBorSum(rid * 2u, pos[pt * 3u + 1u]);
+  addBorSum(rid * 2u, pos[pt * 3u + u.groupAxis]);
 }
 
 @compute @workgroup_size(${WORKGROUP_SIZE})
@@ -770,35 +770,39 @@ fn csBorAccumLast(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (k >= u.numBorLastPts) { return; }
   let pt = borLastPtRid[k * 2u];
   let rid = borLastPtRid[k * 2u + 1u];
-  addBorSum(rid * 2u + 1u, pos[pt * 3u + 1u]);
+  addBorSum(rid * 2u + 1u, pos[pt * 3u + u.groupAxis]);
 }
 
 @compute @workgroup_size(${WORKGROUP_SIZE})
 fn csBorScatterFirst(@builtin(global_invocation_id) gid: vec3<u32>) {
   let k = gid.x;
-  if (k >= u.numBorFirstPts || u.kBorLevel <= 0.0) { return; }
+  if (k >= u.numBorFirstPts) { return; }
   let pt = borFirstPtRid[k * 2u];
   let rid = borFirstPtRid[k * 2u + 1u];
-  let fCnt = borCounts[rid * 2u];
-  let lCnt = borCounts[rid * 2u + 1u];
-  let dy = bitcast<f32>(atomicLoad(&borSums[rid * 2u])) / fCnt
-         - bitcast<f32>(atomicLoad(&borSums[rid * 2u + 1u])) / lCnt;
-  let g = (u.invR * u.kBorLevel * 0.5 * (fCnt + lCnt) * dy) / fCnt;
-  addGrad(pt * 3u + 1u, g);
+  let fCnt = borCounts[rid * 3u];
+  let lCnt = borCounts[rid * 3u + 1u];
+  let wGrp = borCounts[rid * 3u + 2u];
+  if (wGrp <= 0.0) { return; }
+  let diff = bitcast<f32>(atomicLoad(&borSums[rid * 2u])) / fCnt
+           - bitcast<f32>(atomicLoad(&borSums[rid * 2u + 1u])) / lCnt;
+  let g = (u.invR * wGrp * diff) / fCnt;
+  addGrad(pt * 3u + u.groupAxis, g);
 }
 
 @compute @workgroup_size(${WORKGROUP_SIZE})
 fn csBorScatterLast(@builtin(global_invocation_id) gid: vec3<u32>) {
   let k = gid.x;
-  if (k >= u.numBorLastPts || u.kBorLevel <= 0.0) { return; }
+  if (k >= u.numBorLastPts) { return; }
   let pt = borLastPtRid[k * 2u];
   let rid = borLastPtRid[k * 2u + 1u];
-  let fCnt = borCounts[rid * 2u];
-  let lCnt = borCounts[rid * 2u + 1u];
-  let dy = bitcast<f32>(atomicLoad(&borSums[rid * 2u])) / fCnt
-         - bitcast<f32>(atomicLoad(&borSums[rid * 2u + 1u])) / lCnt;
-  let g = -(u.invR * u.kBorLevel * 0.5 * (fCnt + lCnt) * dy) / lCnt;
-  addGrad(pt * 3u + 1u, g);
+  let fCnt = borCounts[rid * 3u];
+  let lCnt = borCounts[rid * 3u + 1u];
+  let wGrp = borCounts[rid * 3u + 2u];
+  if (wGrp <= 0.0) { return; }
+  let diff = bitcast<f32>(atomicLoad(&borSums[rid * 2u])) / fCnt
+           - bitcast<f32>(atomicLoad(&borSums[rid * 2u + 1u])) / lCnt;
+  let g = -(u.invR * wGrp * diff) / lCnt;
+  addGrad(pt * 3u + u.groupAxis, g);
 }
 `;
 
@@ -1116,12 +1120,13 @@ function writeStepUniform(
   u32View[o + 12] = problem.numRollCells;
   u32View[o + 13] = problem.rollLeftPt.length;
   u32View[o + 14] = problem.rollRightPt.length;
-  u32View[o + 15] = problem.numBorRows;
+  const useEdgeCol = !problem.isCircular && problem.numEdgeColGroups > 0;
+  u32View[o + 15] = useEdgeCol ? problem.numEdgeColGroups : problem.numBorRows;
 
-  u32View[o + 16] = problem.borFirstPt.length;
-  u32View[o + 17] = problem.borLastPt.length;
+  u32View[o + 16] = useEdgeCol ? problem.edgeColAPt.length : problem.borFirstPt.length;
+  u32View[o + 17] = useEdgeCol ? problem.edgeColBPt.length : problem.borLastPt.length;
   u32View[o + 18] = problem.bindOffLevelYIdx.length;
-  u32View[o + 19] = 0;
+  u32View[o + 19] = useEdgeCol ? 0 : 1;
 
   f32View[o + 20] = problem.r0;
   f32View[o + 21] = problem.invR;
@@ -1311,7 +1316,22 @@ export class WebGpuSolver implements PhysicsSolverBackend {
       const plainZSumBuf = track(createStorageBuffer(device, null, Math.max(1, problem.numPlainCells) * 4));
       const plainZGradBuf = track(createStorageBuffer(device, null, Math.max(1, problem.numPlainCells) * 4));
       const rollSumsBuf = track(createStorageBuffer(device, null, Math.max(1, problem.numRollCells * 4) * 4));
-      const borSumsBuf = track(createStorageBuffer(device, null, Math.max(1, problem.numBorRows * 2) * 4));
+      const useEdgeCol = !problem.isCircular && problem.numEdgeColGroups > 0;
+      const numGrp = useEdgeCol ? problem.numEdgeColGroups : problem.numBorRows;
+      const grpFirstPt = useEdgeCol ? problem.edgeColAPt : problem.borFirstPt;
+      const grpFirstRid = useEdgeCol ? problem.edgeColAGid : problem.borFirstRid;
+      const grpLastPt = useEdgeCol ? problem.edgeColBPt : problem.borLastPt;
+      const grpLastRid = useEdgeCol ? problem.edgeColBGid : problem.borLastRid;
+      const grpMeta = new Float32Array(Math.max(1, numGrp) * 3);
+      for (let g = 0; g < numGrp; g++) {
+        const fc = useEdgeCol ? problem.edgeColACounts[g] : problem.borFirstCounts[g];
+        const lc = useEdgeCol ? problem.edgeColBCounts[g] : problem.borLastCounts[g];
+        const wg = useEdgeCol ? problem.edgeColWeights[g] : cfg.kBorLevel * 0.5 * (fc + lc);
+        grpMeta[g * 3 + 0] = fc;
+        grpMeta[g * 3 + 1] = lc;
+        grpMeta[g * 3 + 2] = wg;
+      }
+      const borSumsBuf = track(createStorageBuffer(device, null, Math.max(1, numGrp * 2) * 4));
 
       // Group topology buffers
       const plainPtCellBuf = track(
@@ -1333,14 +1353,12 @@ export class WebGpuSolver implements PhysicsSolverBackend {
       );
 
       const borFirstBuf = track(
-        createStorageBuffer(device, packInterleavedU32(problem.borFirstPt, problem.borFirstRid), 16),
+        createStorageBuffer(device, packInterleavedU32(grpFirstPt, grpFirstRid), 16),
       );
       const borLastBuf = track(
-        createStorageBuffer(device, packInterleavedU32(problem.borLastPt, problem.borLastRid), 16),
+        createStorageBuffer(device, packInterleavedU32(grpLastPt, grpLastRid), 16),
       );
-      const borCountsBuf = track(
-        createStorageBuffer(device, packInterleavedF32(problem.borFirstCounts, problem.borLastCounts), 16),
-      );
+      const borCountsBuf = track(createStorageBuffer(device, grpMeta, 16));
       const boLevelIdxBuf = track(
         createStorageBuffer(device, new Uint32Array(problem.bindOffLevelYIdx), 16),
       );
@@ -1473,7 +1491,7 @@ export class WebGpuSolver implements PhysicsSolverBackend {
         n * 3,
         problem.numPlainCells,
         problem.numRollCells * 4,
-        problem.numBorRows * 2,
+        numGrp * 2,
         3,
       );
 
@@ -1681,11 +1699,11 @@ export class WebGpuSolver implements PhysicsSolverBackend {
             }
           }
 
-          // Global centering & circular BOR seam leveling
+          // Global centering & circular BOR seam leveling / flat rectangular blocking column X alignment
           if (
             problem.globalCenterWeightX > 0 ||
             problem.globalCenterWeightZ > 0 ||
-            problem.numBorRows > 0
+            numGrp > 0
           ) {
             pass.setBindGroup(0, uniformBG, dynOff);
             pass.setBindGroup(1, borGlobalBG);
@@ -1695,22 +1713,22 @@ export class WebGpuSolver implements PhysicsSolverBackend {
               pass.setPipeline(pipes.globalScatter);
               pass.dispatchWorkgroups(dispatchCount(n));
             }
-            if (problem.numBorRows > 0 && cfg.kBorLevel > 0) {
-              if (problem.borFirstPt.length > 0) {
+            if (numGrp > 0 && (useEdgeCol || cfg.kBorLevel > 0)) {
+              if (grpFirstPt.length > 0) {
                 pass.setPipeline(pipes.borAccumFirst);
-                pass.dispatchWorkgroups(dispatchCount(problem.borFirstPt.length));
+                pass.dispatchWorkgroups(dispatchCount(grpFirstPt.length));
               }
-              if (problem.borLastPt.length > 0) {
+              if (grpLastPt.length > 0) {
                 pass.setPipeline(pipes.borAccumLast);
-                pass.dispatchWorkgroups(dispatchCount(problem.borLastPt.length));
+                pass.dispatchWorkgroups(dispatchCount(grpLastPt.length));
               }
-              if (problem.borFirstPt.length > 0) {
+              if (grpFirstPt.length > 0) {
                 pass.setPipeline(pipes.borScatterFirst);
-                pass.dispatchWorkgroups(dispatchCount(problem.borFirstPt.length));
+                pass.dispatchWorkgroups(dispatchCount(grpFirstPt.length));
               }
-              if (problem.borLastPt.length > 0) {
+              if (grpLastPt.length > 0) {
                 pass.setPipeline(pipes.borScatterLast);
-                pass.dispatchWorkgroups(dispatchCount(problem.borLastPt.length));
+                pass.dispatchWorkgroups(dispatchCount(grpLastPt.length));
               }
             }
           }

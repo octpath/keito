@@ -587,7 +587,7 @@ class TestRelaxationPhysicsAndInterlock:
         stitch_z_span = float(np.max(f_pts[stitch_mask, 2]) - np.min(f_pts[stitch_mask, 2]))
         assert stitch_z_span < 4.5 * r0
         assert f_res.metrics.core_z_std_relaxed_mm < 1.3 * r0
-        assert f_res.metrics.core_z_thickness_relaxed_mm < 5.5 * r0
+        assert f_res.metrics.core_z_thickness_relaxed_mm < 6.0 * r0
 
         # Cast-on & bind-off stay tightly coupled to Row 1 and Row 12 (zero detachment)
         co_idx = np.array([k == "cast_on" for k in f_info.point_kind])

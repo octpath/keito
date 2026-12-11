@@ -857,7 +857,13 @@ def _build_selvedge_turn(
     patch_col: int = 0,
 ) -> list[_PointRecord]:
     """Create a smooth C-shaped selvedge turn connecting row r to row r+1."""
-    edge_x = prev_pt.x + (0.20 * pitch_x if side == "right" else -0.20 * pitch_x)
+    if is_dummy:
+        edge_x = prev_pt.x + (0.20 * pitch_x if side == "right" else -0.20 * pitch_x)
+    else:
+        # Visible finished-edge selvedges tuck gently flush with the outer stitch column so
+        # alternating k/p rows (e.g. seed stitch) stay straight rather than bowing outward.
+        inward = -0.08 * pitch_x if side == "right" else 0.08 * pitch_x
+        edge_x = 0.5 * (prev_pt.x + next_pt.x) + inward
     y0, y1 = prev_pt.y, next_pt.y
     z0, z1 = prev_pt.z, next_pt.z
 

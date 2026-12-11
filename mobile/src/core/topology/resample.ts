@@ -381,11 +381,11 @@ export function resampleTopology(
       const targetFloat = 0.92 * topology.pitchX;
       restLengths[i] = Math.max(0.15 * r0, lInit * (targetFloat / gTot));
     } else if (gKind === "cast_on") {
-      restLengths[i] = Math.max(0.18 * r0, 0.93 * lInit);
+      restLengths[i] = Math.max(0.18 * r0, 0.94 * lInit);
     } else if (gKind === "cast_on_join") {
-      restLengths[i] = Math.max(0.18 * r0, 0.98 * lInit);
+      restLengths[i] = Math.max(0.18 * r0, 0.92 * lInit);
     } else if (gKind === "bind_off") {
-      restLengths[i] = Math.max(0.18 * r0, 0.88 * lInit);
+      restLengths[i] = Math.max(0.18 * r0, 1.00 * lInit);
     } else if (gKind === "crown_gather") {
       restLengths[i] = Math.max(0.20 * r0, 0.90 * lInit);
     } else if (gKind === "crown_gather_lead") {
@@ -393,7 +393,9 @@ export function resampleTopology(
     } else if (gKind === "bor_step") {
       restLengths[i] = Math.max(0.20 * r0, 1.12 * lInit);
     } else {
-      restLengths[i] = Math.max(0.15 * r0, 0.92 * lInit);
+      const isVisSelv = isDummy[i] === 0 && isDummy[i + 1] === 0;
+      const selvScale = isVisSelv ? 0.58 : 0.92;
+      restLengths[i] = Math.max(0.15 * r0, selvScale * lInit);
     }
   }
 

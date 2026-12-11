@@ -340,7 +340,8 @@ vec3 keitoEvalMelange(float u, float vPitch, float fiberStreak) {
   float plyCoord = fract(u + uTwistSign * vPitch + 0.05 * fiberStreak);
   float mixT = fract((1.0 - uGranularity) * fineT + uGranularity * plyCoord);
 
-  float softness = 0.06 + 0.09 * (1.0 - uGranularity);
+  // Soft carded-wool boundary transition (avoids hard binary zebra bands at high granularity)
+  float softness = 0.11 + 0.14 * (1.0 - uGranularity);
   vec3 accum = vec3(0.0);
   float totalW = 0.0;
 
@@ -358,7 +359,14 @@ vec3 keitoEvalMelange(float u, float vPitch, float fiberStreak) {
     totalW += w;
     prevEdge = edge;
   }
-  return (accum / max(totalW, 1e-5)) * (1.0 + 0.06 * fiberStreak);
+  vec3 pureCol = accum / max(totalW, 1e-5);
+  // Carded heather wool blends companion fibers into every ply, and viewing distance optically
+  // averages adjacent plies toward the weighted mean color uBaseColor (matching Cycles mipmaps).
+  float cardMix = mix(0.44, 0.24, uGranularity);
+  float distMix = smoothstep(0.16, 0.72, fwidth(u + uTwistSign * vPitch));
+  float opticalBlend = clamp(cardMix + 0.42 * distMix, 0.0, 0.72);
+  vec3 heathered = mix(pureCol, uBaseColor, opticalBlend);
+  return heathered * (1.0 + 0.05 * fiberStreak);
 }
 
 // Physical-space (mm) seamless toroidal cellular tweed nep evaluator
@@ -517,6 +525,20 @@ const LIGHTS_PHYSICAL_INJECT = /* glsl */ `
 #endif
 `;
 
+const LIGHTS_END_INJECT = /* glsl */ `
+#include <lights_fragment_end>
+{
+  // Cycles-matched multi-bounce wool inter-reflection & soft subsurface wrap lift:
+  // Keeps shadowed troughs and curved stitch undersides airy & warm (never dark espresso/black)
+  // while preserving natural contrast on dark navy/crimson yarns and preventing white blowout.
+  float keitoDirLuma = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
+  float keitoShadowLift = 1.0 - smoothstep(0.08, 0.72, keitoDirLuma);
+  vec3 keitoMultiBounce =
+    diffuseColor.rgb * (0.16 + 0.20 * diffuseColor.rgb) * (0.42 + 0.58 * keitoShadowLift);
+  reflectedLight.indirectDiffuse += keitoMultiBounce;
+}
+`;
+
 /**
  * Create a `MeshPhysicalMaterial` with real-scale procedural yarn ply grooves,
  * 4-mode pixel color evaluation, and matte Cycles-matched wool PBR response.
@@ -542,7 +564,7 @@ export function createProceduralYarnMaterial(yarn: YarnConfig): ProceduralYarnMa
     enumerable: true,
   });
 
-  mat.customProgramCacheKey = () => "keito-procedural-yarn-v2";
+  mat.customProgramCacheKey = () => "keito-procedural-yarn-v3";
 
   mat.onBeforeCompile = (shader) => {
     for (const [k, v] of Object.entries(uniforms)) {
@@ -557,7 +579,8 @@ export function createProceduralYarnMaterial(yarn: YarnConfig): ProceduralYarnMa
       .replace("#include <common>", `#include <common>\n${FRAGMENT_PARS_INJECT}`)
       .replace("#include <color_fragment>", COLOR_FRAGMENT_INJECT)
       .replace("#include <normal_fragment_maps>", NORMAL_FRAGMENT_INJECT)
-      .replace("#include <lights_physical_fragment>", LIGHTS_PHYSICAL_INJECT);
+      .replace("#include <lights_physical_fragment>", LIGHTS_PHYSICAL_INJECT)
+      .replace("#include <lights_fragment_end>", LIGHTS_END_INJECT);
   };
 
   mat.updateYarn = (nextYarn: YarnConfig) => {

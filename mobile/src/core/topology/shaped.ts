@@ -1167,13 +1167,17 @@ export function generateShapedOrCircularTopology(
         [u + 0.25 * du, -0.22, +0.90 * s * depthZ],
         [u + 0.45 * du, -0.44, -0.40 * s * depthZ],
       ];
+      let finalSpecs = unitSpecs;
       if (!coLtr) {
         unitSpecs.reverse();
         if (stepCo === 0) {
-          unitSpecs[0] = [u + 0.20 * du, -0.34, -0.55 * s * depthZ];
+          finalSpecs = [
+            [u + 0.38 * du, -0.22, +0.65 * s * depthZ],
+            ...unitSpecs.slice(2),
+          ];
         }
       }
-      for (const [uV, vV, nV] of unitSpecs) {
+      for (const [uV, vV, nV] of finalSpecs) {
         const [cx, cy, cz] = mapper.toXyz(uV, vV, nV);
         coPts.push({
           x: cx,
@@ -1214,8 +1218,8 @@ export function generateShapedOrCircularTopology(
       });
     } else {
       const [tx, ty, tz] = mapper.toXyz(
-        firstNode.u - 0.54 * firstNode.duUnit,
-        -0.30,
+        firstNode.u - 0.40 * firstNode.duUnit,
+        -0.28,
         -0.55 * s0 * depthZ,
       );
       coPts.push({
@@ -1245,8 +1249,8 @@ export function generateShapedOrCircularTopology(
     const boPts: PointRecord[] = [];
     const vBase = topNodes[0].v;
     const vTop = vBase + 1.0;
-    const vBo = vTop + 0.50;
-    const nBo = 1.08 * depthZ;
+    const vBo = vTop + 0.46;
+    const nBo = 0.96 * depthZ;
 
     const boLtr = isCircular ? true : !lastRowWasLtr;
     const d = boLtr ? 1.0 : -1.0;
@@ -1278,10 +1282,10 @@ export function generateShapedOrCircularTopology(
     } else {
       const sideTag = boLtr ? "left" : "right";
       const sStart = stitchSign(startNode.stitch);
-      const edgeU = startNode.u - 0.54 * d * startNode.duUnit;
+      const edgeU = startNode.u - 0.36 * d * startNode.duUnit;
       for (const [vTurn, nTurn] of [
-        [vBase + 0.35, -sStart * depthZ],
-        [vTop - 0.16, -sStart * depthZ],
+        [vBase + 0.38, -sStart * depthZ],
+        [vTop - 0.08, -sStart * depthZ],
       ] as const) {
         const [tx, ty, tz] = mapper.toXyz(edgeU, vTurn, nTurn);
         boPts.push({
@@ -1309,41 +1313,51 @@ export function generateShapedOrCircularTopology(
       const du = node.duUnit;
       const uNext = u + d * du;
       const s = stitchSign(node.stitch);
+      const sNext =
+        isCircular || stepIdx + 1 < nStitches
+          ? stitchSign(orderedBo[(stepIdx + 1) % nStitches].stitch)
+          : s;
+      const zK = 0.42 * s * depthZ;
+      const zN = 0.42 * sNext * depthZ;
+      const zMid = 0.5 * (zK + zN);
       const isLastFlat = !isCircular && stepIdx === nStitches - 1;
+      const isFirstFlat = !isCircular && stepIdx === 0;
+      const entryU = u - (isFirstFlat ? 0.46 : 0.30) * d * du;
+      const crestU0 = isFirstFlat ? u - 0.44 * d * du : u + 0.04 * d * du;
       const linkSpecs: Array<[number, number, number]> = isLastFlat
         ? [
-            [u - 0.42 * d * du, vTop - 0.16, -s * depthZ],
-            [u - 0.155 * d * du, vTop - 0.10, -s * depthZ],
-            [u - 0.155 * d * du, vTop + 0.14, +s * depthZ],
-            [u - 0.12 * d * du, vBo - 0.02, 0.0],
-            [u + 0.00 * d * du, vBo + 0.24, +0.62 * depthZ],
-            [u + 0.18 * d * du, vBo + 0.24, +0.76 * depthZ],
-            [u + 0.24 * d * du, vBo + 0.22, 0.0],
-            [u + 0.18 * d * du, vBo + 0.24, -0.76 * depthZ],
-            [u + 0.04 * d * du, vBo + 0.22, -0.60 * depthZ],
-            [u + 0.12 * d * du, vBo - 0.02, 0.0],
-            [u + 0.155 * d * du, vTop + 0.14, +s * depthZ],
-            [u + 0.155 * d * du, vTop - 0.10, -s * depthZ],
-            [u - 0.18 * d * du, vTop - 0.26, -1.55 * depthZ],
+            [entryU, vTop - 0.04, -s * depthZ],
+            [u - 0.145 * d * du, vTop - 0.04, -s * depthZ],
+            [u - 0.145 * d * du, vTop + 0.16, +s * depthZ],
+            [u - 0.11 * d * du, vBo - 0.02, zK],
+            [u + 0.06 * d * du, vBo + 0.22, zK + 0.58 * depthZ],
+            [u + 0.44 * d * du, vBo + 0.22, zK + 0.72 * depthZ],
+            [u + 0.54 * d * du, vBo + 0.20, zK],
+            [u + 0.44 * d * du, vBo + 0.22, zK - 0.72 * depthZ],
+            [u + 0.08 * d * du, vBo + 0.20, zK - 0.56 * depthZ],
+            [u + 0.11 * d * du, vBo - 0.02, zK],
+            [u + 0.145 * d * du, vTop + 0.16, +s * depthZ],
+            [u + 0.145 * d * du, vTop - 0.04, -s * depthZ],
+            [u - 0.16 * d * du, vTop - 0.22, -1.50 * depthZ],
           ]
         : [
-            [u - 0.42 * d * du, vTop - 0.16, -s * depthZ],
-            [u - 0.155 * d * du, vTop - 0.10, -s * depthZ],
-            [u - 0.155 * d * du, vTop + 0.14, +s * depthZ],
-            [u - 0.12 * d * du, vBo - 0.02, 0.0],
-            [u + 0.06 * d * du, vBo + 0.22, +0.62 * depthZ],
-            [u + 0.36 * d * du, vBo + 0.18, +nBo],
-            [uNext - 0.06 * d * du, vBo + 0.00, +nBo],
-            [uNext + 0.22 * d * du, vBo - 0.02, +0.84 * depthZ],
-            [uNext + 0.30 * d * du, vBo - 0.02, 0.0],
-            [uNext + 0.22 * d * du, vBo - 0.02, -0.84 * depthZ],
-            [uNext - 0.06 * d * du, vBo + 0.00, -nBo],
-            [u + 0.36 * d * du, vBo + 0.18, -nBo],
-            [u + 0.14 * d * du, vBo + 0.20, -0.58 * depthZ],
-            [u + 0.14 * d * du, vBo - 0.02, 0.0],
-            [u + 0.155 * d * du, vTop + 0.14, +s * depthZ],
-            [u + 0.155 * d * du, vTop - 0.10, -s * depthZ],
-            [u + 0.42 * d * du, vTop - 0.16, -s * depthZ],
+            [entryU, vTop - 0.04, -s * depthZ],
+            [u - 0.145 * d * du, vTop - 0.04, -s * depthZ],
+            [u - 0.145 * d * du, vTop + 0.16, +s * depthZ],
+            [u - (isFirstFlat ? 0.24 : 0.11) * d * du, vBo - 0.02, zK],
+            [crestU0, vBo + 0.20, zK + 0.58 * depthZ],
+            [u + 0.30 * d * du, vBo + 0.16, zMid + nBo],
+            [uNext - 0.10 * d * du, vBo + 0.00, zN + nBo],
+            [uNext + 0.20 * d * du, vBo - 0.02, zN + 0.80 * depthZ],
+            [uNext + 0.27 * d * du, vBo - 0.02, zN],
+            [uNext + 0.20 * d * du, vBo - 0.02, zN - 0.80 * depthZ],
+            [uNext - 0.10 * d * du, vBo + 0.00, zN - nBo],
+            [u + 0.30 * d * du, vBo + 0.16, zMid - nBo],
+            [u + 0.12 * d * du, vBo + 0.18, zK - 0.56 * depthZ],
+            [u + 0.12 * d * du, vBo - 0.02, zK],
+            [u + 0.145 * d * du, vTop + 0.16, +s * depthZ],
+            [u + 0.145 * d * du, vTop - 0.04, -s * depthZ],
+            [u + 0.30 * d * du, vTop - 0.04, -s * depthZ],
           ];
       for (const [uV, vV, nV] of linkSpecs) {
         const [bx, by, bz] = mapper.toXyz(uV, vV, nV);

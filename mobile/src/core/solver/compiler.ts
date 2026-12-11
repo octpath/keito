@@ -108,6 +108,16 @@ export interface CompiledRelaxationProblem {
   readonly borLastPt: Int32Array;
   readonly borLastRid: Int32Array;
   readonly borLastCounts: Float32Array;
+
+  // Flat finished-edge rectangular blocking column X alignment (draw-in- & translation-invariant)
+  readonly numEdgeColGroups: number;
+  readonly edgeColAPt: Int32Array;
+  readonly edgeColAGid: Int32Array;
+  readonly edgeColACounts: Float32Array;
+  readonly edgeColBPt: Int32Array;
+  readonly edgeColBGid: Int32Array;
+  readonly edgeColBCounts: Float32Array;
+  readonly edgeColWeights: Float32Array;
 }
 
 const SHAPING_KINDS = new Set<string>([
@@ -369,6 +379,13 @@ export function compileRelaxationProblem(
     const rZMean = m > 0 ? sumZ / m : r0;
     zContactScale = Math.min(1.0, rXyMean / Math.max(rZMean, 1e-6));
   }
+  if (resampled.topEdge === "bind_off") {
+    for (let s = 0; s < m; s++) {
+      if (resampled.pointKind[s] === "bind_off" || resampled.pointKind[s + 1] === "bind_off") {
+        segColRadiiXy[s] = segColRadiiXy[s] * 0.92;
+      }
+    }
+  }
 
   // Accumulate per-vertex diagonal displacement anchors (wX, wY, wZ on disp = pos - posInit)
   const diagWX = new Float64Array(n);
@@ -402,6 +419,13 @@ export function compileRelaxationProblem(
 
   const freeSelvedgeList: number[] = [];
   const bindOffLevelYList: number[] = [];
+
+  const edgeColAPtList: number[] = [];
+  const edgeColAGidList: number[] = [];
+  const edgeColBPtList: number[] = [];
+  const edgeColBGidList: number[] = [];
+  const edgeColWeightList: number[] = [];
+  let numEdgeColGroups = 0;
 
   let globalCenterWeightX = 0.0;
   let globalCenterWeightZ = 0.0;
@@ -759,10 +783,8 @@ export function compileRelaxationProblem(
       for (let i = 0; i < n; i++) {
         const pk = resampled.pointKind[i];
         if (pk === "cast_on" || pk === "cast_on_join" || pk === "bind_off") {
-          if (pk !== "bind_off") {
-            diagWY[i] += cfg.kEdgeY;
-          }
-          diagWZ[i] += (pk === "bind_off" ? 0.35 : 1.0) * cfg.kEdgeZ;
+          diagWY[i] += (pk === "bind_off" ? 0.02 : 1.0) * cfg.kEdgeY;
+          diagWZ[i] += (pk === "bind_off" || pk === "cast_on" ? 0.06 : 0.15) * cfg.kEdgeZ;
           anyFinished = true;
         }
         if (pk === "selvedge" && resampled.isPinned[i] === 0) {
@@ -771,6 +793,84 @@ export function compileRelaxationProblem(
       }
       if (anyFinished) {
         globalCenterWeightX = 0.25;
+      }
+
+      // Rectangular wet-blocking column alignment for constant-width flat finished pieces
+      if (resampled.origRows >= 4) {
+        const midPr = resampled.padBottom + Math.floor(resampled.origRows / 2);
+        const rowColPts = new Map<number, Map<number, number[]>>();
+        for (let iPt = 0; iPt < n; iPt++) {
+          if (resampled.isDummy[iPt] !== 0) continue;
+          const pk = resampled.pointKind[iPt];
+          const pc = resampled.paddedCol[iPt];
+          if (pc < 0) continue;
+          if (
+            pk === "cast_on" ||
+            pk === "bind_off" ||
+            pk === "selvedge" ||
+            pk === "bor_step" ||
+            pk === "cast_on_join"
+          ) {
+            continue;
+          }
+          const pr = resampled.paddedRow[iPt];
+          let colMap = rowColPts.get(pr);
+          if (!colMap) {
+            colMap = new Map<number, number[]>();
+            rowColPts.set(pr, colMap);
+          }
+          let list = colMap.get(pc);
+          if (!list) {
+            list = [];
+            colMap.set(pc, list);
+          }
+          list.push(iPt);
+        }
+
+        const refMap = rowColPts.get(midPr);
+        if (refMap && refMap.size >= 2) {
+          const refCols = [...refMap.keys()].sort((a, b) => a - b);
+          const sameColSet = (mMap: Map<number, number[]> | undefined): boolean => {
+            if (!mMap || mMap.size !== refCols.length) return false;
+            for (const c of refCols) {
+              if (!mMap.has(c)) return false;
+            }
+            return true;
+          };
+          const addColPairs = (srcMap: Map<number, number[]> | undefined, kW: number) => {
+            if (!sameColSet(srcMap)) return;
+            for (const c of refCols) {
+              const aList = srcMap!.get(c)!;
+              const bList = refMap.get(c)!;
+              if (aList.length === 0 || bList.length === 0) continue;
+              for (const idxA of aList) {
+                edgeColAPtList.push(idxA);
+                edgeColAGidList.push(numEdgeColGroups);
+              }
+              for (const idxB of bList) {
+                edgeColBPtList.push(idxB);
+                edgeColBGidList.push(numEdgeColGroups);
+              }
+              edgeColWeightList.push(kW);
+              numEdgeColGroups++;
+            }
+          };
+
+          if (hasCastOn) {
+            const rBot = resampled.padBottom;
+            addColPairs(rowColPts.get(rBot), 48.0);
+            if (rBot + 1 < midPr) {
+              addColPairs(rowColPts.get(rBot + 1), 24.0);
+            }
+          }
+          if (hasBindOff) {
+            const rTop = resampled.padBottom + resampled.origRows - 1;
+            addColPairs(rowColPts.get(rTop), 64.0);
+            if (rTop - 1 > midPr) {
+              addColPairs(rowColPts.get(rTop - 1), 36.0);
+            }
+          }
+        }
       }
     }
   }
@@ -1017,6 +1117,25 @@ export function compileRelaxationProblem(
     borLastPt: Int32Array.from(borLastPtList),
     borLastRid: Int32Array.from(borLastRidList),
     borLastCounts,
+
+    numEdgeColGroups,
+    edgeColAPt: Int32Array.from(edgeColAPtList),
+    edgeColAGid: Int32Array.from(edgeColAGidList),
+    edgeColACounts: (() => {
+      const cnt = new Float32Array(numEdgeColGroups);
+      for (let k = 0; k < edgeColAGidList.length; k++) cnt[edgeColAGidList[k]] += 1.0;
+      for (let g = 0; g < numEdgeColGroups; g++) if (cnt[g] < 1.0) cnt[g] = 1.0;
+      return cnt;
+    })(),
+    edgeColBPt: Int32Array.from(edgeColBPtList),
+    edgeColBGid: Int32Array.from(edgeColBGidList),
+    edgeColBCounts: (() => {
+      const cnt = new Float32Array(numEdgeColGroups);
+      for (let k = 0; k < edgeColBGidList.length; k++) cnt[edgeColBGidList[k]] += 1.0;
+      for (let g = 0; g < numEdgeColGroups; g++) if (cnt[g] < 1.0) cnt[g] = 1.0;
+      return cnt;
+    })(),
+    edgeColWeights: Float32Array.from(edgeColWeightList),
   };
 }
 
@@ -1058,7 +1177,7 @@ export function computePhysicsCacheKey(
     .join("\n");
 
   const payload = [
-    "v5",
+    "v6",
     patch.knittingMode,
     patch.bottomEdge,
     patch.topEdge,

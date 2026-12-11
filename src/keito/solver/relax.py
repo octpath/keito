@@ -303,6 +303,13 @@ def _compute_energy_terms(
     finished_edge_z_weights: torch.Tensor | None = None,
     bind_off_level_y_idx: torch.Tensor | None = None,
     free_selvedge_idx: torch.Tensor | None = None,
+    edge_col_a_pt: torch.Tensor | None = None,
+    edge_col_a_gid: torch.Tensor | None = None,
+    edge_col_a_cnt: torch.Tensor | None = None,
+    edge_col_b_pt: torch.Tensor | None = None,
+    edge_col_b_gid: torch.Tensor | None = None,
+    edge_col_b_cnt: torch.Tensor | None = None,
+    edge_col_weight: torch.Tensor | None = None,
     circ_cast_on_idx: torch.Tensor | None = None,
     circ_cast_on_tangent: torch.Tensor | None = None,
     circ_cast_on_r0: torch.Tensor | None = None,
@@ -531,6 +538,26 @@ def _compute_energy_terms(
             e_bound = e_bound + 0.5 * inv_r * (0.65 * cfg.k_block_mat_z) * torch.sum(
                 z_selv * z_selv
             )
+        # Translation- & draw-in-invariant rectangular blocking alignment for finished flat edges:
+        # aligns each edge/boundary-row column mean X to the corresponding interior mid-row column
+        # mean X so cables, 1x1 rib, and seed stitch all finish with straight vertical side edges.
+        if (
+            edge_col_a_pt is not None
+            and edge_col_a_gid is not None
+            and edge_col_a_cnt is not None
+            and edge_col_b_pt is not None
+            and edge_col_b_gid is not None
+            and edge_col_b_cnt is not None
+            and edge_col_weight is not None
+            and edge_col_a_cnt.numel() > 0
+        ):
+            n_g = int(edge_col_a_cnt.numel())
+            xa_sum = pos.new_zeros((n_g,))
+            xb_sum = pos.new_zeros((n_g,))
+            xa_sum.index_add_(0, edge_col_a_gid, pos[edge_col_a_pt, 0])
+            xb_sum.index_add_(0, edge_col_b_gid, pos[edge_col_b_pt, 0])
+            dx_col = (xa_sum / edge_col_a_cnt) - (xb_sum / edge_col_b_cnt)
+            e_bound = e_bound + 0.5 * inv_r * torch.sum(edge_col_weight * (dx_col * dx_col))
 
         # 5. Blocking-mat per-stitch mean-Z support & same-stitch lateral flatness coupling
         num_plain_cells = int(plain_cell_counts.numel())
@@ -776,6 +803,19 @@ def relax_centerline(
         r_xy_mean = float(torch.mean(seg_col_radii_xy).item())
         r_z_mean = float(torch.mean(seg_col_radii_z).item())
         z_contact_scale = min(1.0, r_xy_mean / max(r_z_mean, 1e-6))
+    if resampled.top_edge == "bind_off":
+        # Dense 4-strand PSSO bind-off braid compresses slightly more in its collision core so
+        # overlapping horizontal chain legs don't jack Row H outward on cables or 1x1 rib.
+        bo_pack = np.ones((resampled.num_points - 1,), dtype=np.float32)
+        for s_idx in range(resampled.num_points - 1):
+            if (
+                resampled.point_kind[s_idx] == "bind_off"
+                or resampled.point_kind[s_idx + 1] == "bind_off"
+            ):
+                bo_pack[s_idx] = 0.92
+        seg_col_radii_xy = seg_col_radii_xy * torch.tensor(
+            bo_pack, dtype=torch.float32, device=device
+        )
     seg_arc_mid = torch.tensor(
         0.5 * (resampled.arc_lengths[:-1] + resampled.arc_lengths[1:]),
         dtype=torch.float32,
@@ -937,6 +977,13 @@ def relax_centerline(
     finished_edge_z_weights: torch.Tensor | None = None
     bind_off_level_y_idx: torch.Tensor | None = None
     free_selvedge_idx: torch.Tensor | None = None
+    edge_col_a_pt: torch.Tensor | None = None
+    edge_col_a_gid: torch.Tensor | None = None
+    edge_col_a_cnt: torch.Tensor | None = None
+    edge_col_b_pt: torch.Tensor | None = None
+    edge_col_b_gid: torch.Tensor | None = None
+    edge_col_b_cnt: torch.Tensor | None = None
+    edge_col_weight: torch.Tensor | None = None
     circ_cast_on_idx: torch.Tensor | None = None
     circ_cast_on_tangent: torch.Tensor | None = None
     circ_cast_on_r0: torch.Tensor | None = None
@@ -1098,7 +1145,7 @@ def relax_centerline(
                 finished_edge_idx = torch.tensor(fe_indices, dtype=torch.long, device=device)
                 fe_y_w = np.array(
                     [
-                        0.0 if resampled.point_kind[int(i)] == "bind_off" else 1.0
+                        0.02 if resampled.point_kind[int(i)] == "bind_off" else 1.0
                         for i in fe_indices
                     ],
                     dtype=np.float32,
@@ -1106,7 +1153,7 @@ def relax_centerline(
                 finished_edge_y_weights = torch.tensor(fe_y_w, dtype=torch.float32, device=device)
                 fe_z_w = np.array(
                     [
-                        0.35 if resampled.point_kind[int(i)] == "bind_off" else 1.0
+                        0.06 if resampled.point_kind[int(i)] in ("bind_off", "cast_on") else 0.15
                         for i in fe_indices
                     ],
                     dtype=np.float32,
@@ -1123,6 +1170,81 @@ def relax_centerline(
                 free_selvedge_idx = torch.tensor(
                     np.flatnonzero(selv_np), dtype=torch.long, device=device
                 )
+
+            # Rectangular wet-blocking column alignment for constant-width flat finished pieces:
+            # couples bottom (cast_on / Row 1) and top (bind_off / Row H / Row H-1) column mean X
+            # to the interior mid-row column mean X (100% draw-in- & translation-invariant!).
+            if resampled.orig_rows >= 4:
+                mid_pr = resampled.pad_bottom + (resampled.orig_rows // 2)
+                row_col_pts: dict[int, dict[int, list[int]]] = {}
+                co_col_pts: dict[int, list[int]] = {}
+                bo_col_pts: dict[int, list[int]] = {}
+                for i_pt in range(resampled.num_points):
+                    if resampled.is_dummy[i_pt]:
+                        continue
+                    pk_i = resampled.point_kind[i_pt]
+                    pc_i = int(resampled.padded_col[i_pt])
+                    if pc_i < 0:
+                        continue
+                    if pk_i == "cast_on":
+                        co_col_pts.setdefault(pc_i, []).append(i_pt)
+                    elif pk_i == "bind_off":
+                        bo_col_pts.setdefault(pc_i, []).append(i_pt)
+                    elif pk_i not in ("selvedge", "bor_step", "cast_on_join"):
+                        pr_i = int(resampled.padded_row[i_pt])
+                        row_col_pts.setdefault(pr_i, {}).setdefault(pc_i, []).append(i_pt)
+
+                ref_map = row_col_pts.get(mid_pr, {})
+                ref_cols = set(ref_map.keys())
+                if len(ref_cols) >= 2:
+                    ea_pt: list[int] = []
+                    ea_gid: list[int] = []
+                    eb_pt: list[int] = []
+                    eb_gid: list[int] = []
+                    ew_list: list[float] = []
+                    gid_acc = 0
+
+                    def _add_col_pairs(src_map: dict[int, list[int]], k_w: float) -> None:
+                        nonlocal gid_acc
+                        if set(src_map.keys()) != ref_cols:
+                            return
+                        for c_k in sorted(ref_cols):
+                            a_list = src_map[c_k]
+                            b_list = ref_map[c_k]
+                            if not a_list or not b_list:
+                                continue
+                            for idx_a in a_list:
+                                ea_pt.append(idx_a)
+                                ea_gid.append(gid_acc)
+                            for idx_b in b_list:
+                                eb_pt.append(idx_b)
+                                eb_gid.append(gid_acc)
+                            ew_list.append(k_w)
+                            gid_acc += 1
+
+                    if has_cast_on:
+                        r_bot = resampled.pad_bottom
+                        _add_col_pairs(row_col_pts.get(r_bot, {}), 48.0)
+                        if r_bot + 1 < mid_pr:
+                            _add_col_pairs(row_col_pts.get(r_bot + 1, {}), 24.0)
+                    if has_bind_off:
+                        r_top = resampled.pad_bottom + resampled.orig_rows - 1
+                        _add_col_pairs(row_col_pts.get(r_top, {}), 64.0)
+                        if r_top - 1 > mid_pr:
+                            _add_col_pairs(row_col_pts.get(r_top - 1, {}), 36.0)
+
+                    if gid_acc > 0:
+                        edge_col_a_pt = torch.tensor(ea_pt, dtype=torch.long, device=device)
+                        edge_col_a_gid = torch.tensor(ea_gid, dtype=torch.long, device=device)
+                        edge_col_a_cnt = (
+                            torch.bincount(edge_col_a_gid, minlength=gid_acc).float().clamp(min=1.0)
+                        )
+                        edge_col_b_pt = torch.tensor(eb_pt, dtype=torch.long, device=device)
+                        edge_col_b_gid = torch.tensor(eb_gid, dtype=torch.long, device=device)
+                        edge_col_b_cnt = (
+                            torch.bincount(edge_col_b_gid, minlength=gid_acc).float().clamp(min=1.0)
+                        )
+                        edge_col_weight = torch.tensor(ew_list, dtype=torch.float32, device=device)
 
     edge_ring_closures = tuple(edge_ring_closures_list)
 
@@ -1377,6 +1499,13 @@ def relax_centerline(
             finished_edge_z_weights=finished_edge_z_weights,
             bind_off_level_y_idx=bind_off_level_y_idx,
             free_selvedge_idx=free_selvedge_idx,
+            edge_col_a_pt=edge_col_a_pt,
+            edge_col_a_gid=edge_col_a_gid,
+            edge_col_a_cnt=edge_col_a_cnt,
+            edge_col_b_pt=edge_col_b_pt,
+            edge_col_b_gid=edge_col_b_gid,
+            edge_col_b_cnt=edge_col_b_cnt,
+            edge_col_weight=edge_col_weight,
             circ_cast_on_idx=circ_cast_on_idx,
             circ_cast_on_tangent=circ_cast_on_tangent,
             circ_cast_on_r0=circ_cast_on_r0,

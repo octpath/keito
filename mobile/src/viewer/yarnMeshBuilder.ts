@@ -99,8 +99,19 @@ function computeVisibleBounds(
 }
 
 /**
+ * Reusable zero-allocation scratch buffers for curvature-adaptive Bishop tube sweeping.
+ */
+interface TubeScratch {
+  readonly rawTang: Float32Array;
+  readonly smoothTang: Float32Array;
+  readonly segLens: Float32Array;
+  readonly curv: Float32Array;
+}
+
+/**
  * Fill `positions`, `normals`, and `tangents` buffers in-place along all visible runs
- * using Parallel-Transport (Bishop) frames.
+ * using Parallel-Transport (Bishop) frames with smooth inner-bend curvature compression
+ * so bulky yarn tubes never self-intersect or form spikes on tight curves.
  */
 function writeTubeGeometryInPlace(
   pts: Float32Array | Float64Array,
@@ -115,22 +126,99 @@ function writeTubeGeometryInPlace(
   positions: Float32Array,
   normals: Float32Array,
   tangents: Float32Array,
+  scratch: TubeScratch,
 ): void {
+  const { rawTang, smoothTang, segLens, curv } = scratch;
   let vOffset = 0;
 
   for (const [rStart, rEnd] of runs) {
     const runLen = rEnd - rStart + 1;
 
-    // Initial tangent
-    let tx = pts[(rStart + 1) * 3] - pts[rStart * 3];
-    let ty = pts[(rStart + 1) * 3 + 1] - pts[rStart * 3 + 1];
-    let tz = pts[(rStart + 1) * 3 + 2] - pts[rStart * 3 + 2];
-    let tLen = Math.hypot(tx, ty, tz) || 1.0;
-    tx /= tLen;
-    ty /= tLen;
-    tz /= tLen;
+    // Pass 1: Compute per-vertex raw tangents & segment lengths along this run
+    for (let k = 0; k < runLen; k++) {
+      const idx = rStart + k;
+      let dx: number;
+      let dy: number;
+      let dz: number;
+      if (k === 0) {
+        dx = pts[(idx + 1) * 3] - pts[idx * 3];
+        dy = pts[(idx + 1) * 3 + 1] - pts[idx * 3 + 1];
+        dz = pts[(idx + 1) * 3 + 2] - pts[idx * 3 + 2];
+      } else if (k === runLen - 1) {
+        dx = pts[idx * 3] - pts[(idx - 1) * 3];
+        dy = pts[idx * 3 + 1] - pts[(idx - 1) * 3 + 1];
+        dz = pts[idx * 3 + 2] - pts[(idx - 1) * 3 + 2];
+      } else {
+        dx = pts[(idx + 1) * 3] - pts[(idx - 1) * 3];
+        dy = pts[(idx + 1) * 3 + 1] - pts[(idx - 1) * 3 + 1];
+        dz = pts[(idx + 1) * 3 + 2] - pts[(idx - 1) * 3 + 2];
+      }
+      const len = Math.hypot(dx, dy, dz) || 1.0;
+      const k3 = k * 3;
+      rawTang[k3] = dx / len;
+      rawTang[k3 + 1] = dy / len;
+      rawTang[k3 + 2] = dz / len;
 
-    // Initial reference vector perpendicular to initial tangent
+      if (k < runLen - 1) {
+        const sdx = pts[(idx + 1) * 3] - pts[idx * 3];
+        const sdy = pts[(idx + 1) * 3 + 1] - pts[idx * 3 + 1];
+        const sdz = pts[(idx + 1) * 3 + 2] - pts[idx * 3 + 2];
+        segLens[k] = Math.max(Math.hypot(sdx, sdy, sdz), 1e-4);
+      }
+    }
+
+    // Pass 2: Light [0.25, 0.50, 0.25] tangent smoothing to eliminate 1-vertex Bishop frame kinks
+    for (let k = 0; k < runLen; k++) {
+      const k3 = k * 3;
+      let sx: number;
+      let sy: number;
+      let sz: number;
+      if (k === 0 || k === runLen - 1) {
+        sx = rawTang[k3];
+        sy = rawTang[k3 + 1];
+        sz = rawTang[k3 + 2];
+      } else {
+        const p3 = (k - 1) * 3;
+        const n3 = (k + 1) * 3;
+        sx = 0.25 * rawTang[p3] + 0.50 * rawTang[k3] + 0.25 * rawTang[n3];
+        sy = 0.25 * rawTang[p3 + 1] + 0.50 * rawTang[k3 + 1] + 0.25 * rawTang[n3 + 1];
+        sz = 0.25 * rawTang[p3 + 2] + 0.50 * rawTang[k3 + 2] + 0.25 * rawTang[n3 + 2];
+      }
+      const sLen = Math.hypot(sx, sy, sz) || 1.0;
+      smoothTang[k3] = sx / sLen;
+      smoothTang[k3 + 1] = sy / sLen;
+      smoothTang[k3 + 2] = sz / sLen;
+    }
+
+    // Pass 3: Discrete curvature vector kappa_k = dT/ds pointing toward the concave inside of bends
+    for (let k = 0; k < runLen; k++) {
+      const k3 = k * 3;
+      if (k === 0) {
+        const inv = 1.0 / segLens[0];
+        curv[k3] = (smoothTang[3] - smoothTang[0]) * inv;
+        curv[k3 + 1] = (smoothTang[4] - smoothTang[1]) * inv;
+        curv[k3 + 2] = (smoothTang[5] - smoothTang[2]) * inv;
+      } else if (k === runLen - 1) {
+        const inv = 1.0 / segLens[runLen - 2];
+        const p3 = (k - 1) * 3;
+        curv[k3] = (smoothTang[k3] - smoothTang[p3]) * inv;
+        curv[k3 + 1] = (smoothTang[k3 + 1] - smoothTang[p3 + 1]) * inv;
+        curv[k3 + 2] = (smoothTang[k3 + 2] - smoothTang[p3 + 2]) * inv;
+      } else {
+        const inv = 1.0 / (segLens[k - 1] + segLens[k]);
+        const p3 = (k - 1) * 3;
+        const n3 = (k + 1) * 3;
+        curv[k3] = (smoothTang[n3] - smoothTang[p3]) * inv;
+        curv[k3 + 1] = (smoothTang[n3 + 1] - smoothTang[p3 + 1]) * inv;
+        curv[k3 + 2] = (smoothTang[n3 + 2] - smoothTang[p3 + 2]) * inv;
+      }
+    }
+
+    // Initial Bishop frame at k = 0
+    let tx = smoothTang[0];
+    let ty = smoothTang[1];
+    let tz = smoothTang[2];
+
     const rx = Math.abs(tz) < 0.9 ? 0.0 : 1.0;
     const ry = 0.0;
     const rz = Math.abs(tz) < 0.9 ? 1.0 : 0.0;
@@ -143,56 +231,47 @@ function writeTubeGeometryInPlace(
     ny /= nLen;
     nz /= nLen;
 
-    // B = T x N
     let bx = ty * nz - tz * ny;
     let by = tz * nx - tx * nz;
     let bz = tx * ny - ty * nx;
 
+    const runBaseVert = vOffset;
+
     for (let k = 0; k < runLen; k++) {
       const idx = rStart + k;
+      const k3 = k * 3;
       const px = pts[idx * 3] - cx;
       const py = pts[idx * 3 + 1] - cy;
       const pz = pts[idx * 3 + 2] - cz;
 
       if (k > 0) {
-        let ntx: number;
-        let nty: number;
-        let ntz: number;
-        if (k < runLen - 1) {
-          ntx = pts[(idx + 1) * 3] - pts[(idx - 1) * 3];
-          nty = pts[(idx + 1) * 3 + 1] - pts[(idx - 1) * 3 + 1];
-          ntz = pts[(idx + 1) * 3 + 2] - pts[(idx - 1) * 3 + 2];
-        } else {
-          ntx = pts[idx * 3] - pts[(idx - 1) * 3];
-          nty = pts[idx * 3 + 1] - pts[(idx - 1) * 3 + 1];
-          ntz = pts[idx * 3 + 2] - pts[(idx - 1) * 3 + 2];
+        const ntx = smoothTang[k3];
+        const nty = smoothTang[k3 + 1];
+        const ntz = smoothTang[k3 + 2];
+        // Parallel-transport N onto plane perpendicular to smoothed tangent
+        const d = nx * ntx + ny * nty + nz * ntz;
+        nx -= d * ntx;
+        ny -= d * nty;
+        nz -= d * ntz;
+        nLen = Math.hypot(nx, ny, nz);
+        if (nLen > 1e-8) {
+          nx /= nLen;
+          ny /= nLen;
+          nz /= nLen;
         }
-        tLen = Math.hypot(ntx, nty, ntz);
-        if (tLen > 1e-8) {
-          ntx /= tLen;
-          nty /= tLen;
-          ntz /= tLen;
-          // Parallel-transport N onto plane perpendicular to new tangent (Bishop frame)
-          const d = nx * ntx + ny * nty + nz * ntz;
-          nx -= d * ntx;
-          ny -= d * nty;
-          nz -= d * ntz;
-          nLen = Math.hypot(nx, ny, nz);
-          if (nLen > 1e-8) {
-            nx /= nLen;
-            ny /= nLen;
-            nz /= nLen;
-          }
-          tx = ntx;
-          ty = nty;
-          tz = ntz;
-          bx = ty * nz - tz * ny;
-          by = tz * nx - tx * nz;
-          bz = tx * ny - ty * nx;
-        }
+        tx = ntx;
+        ty = nty;
+        tz = ntz;
+        bx = ty * nz - tz * ny;
+        by = tz * nx - tx * nz;
+        bz = tx * ny - ty * nx;
       }
 
       const rad = radii[idx];
+      const kx = curv[k3];
+      const ky = curv[k3 + 1];
+      const kz = curv[k3 + 2];
+
       for (let j = 0; j < ringStride; j++) {
         const ca = cosTable[j];
         const sa = sinTable[j];
@@ -200,10 +279,16 @@ function writeTubeGeometryInPlace(
         const rny = ca * ny + sa * by;
         const rnz = ca * nz + sa * bz;
 
+        // Smooth inner-bend soft compression: r_eff * kappa < 1/1.35 (~0.74) < 1.0 for ALL
+        // curvatures, mathematically preventing concave ring crossover and sharp inward spikes
+        // while keeping the convex outside of every loop at 100% full plump yarn radius.
+        const kDotU = rnx * kx + rny * ky + rnz * kz;
+        const radEff = kDotU > 0.0 ? rad / (1.0 + 1.35 * rad * kDotU) : rad;
+
         const v3 = vOffset * 3;
-        positions[v3] = px + rad * rnx;
-        positions[v3 + 1] = py + rad * rny;
-        positions[v3 + 2] = pz + rad * rnz;
+        positions[v3] = px + radEff * rnx;
+        positions[v3 + 1] = py + radEff * rny;
+        positions[v3 + 2] = pz + radEff * rnz;
 
         normals[v3] = rnx;
         normals[v3 + 1] = rny;
@@ -214,6 +299,42 @@ function writeTubeGeometryInPlace(
         tangents[v3 + 2] = tz;
 
         vOffset++;
+      }
+    }
+
+    // Pass 4: Safety monotonicity guard along each longitudinal fiber j to eliminate any residual
+    // backward ring fold at extreme 1-vertex tight kinks without altering smooth outer surfaces.
+    for (let k = 0; k < runLen - 1; k++) {
+      const k3 = k * 3;
+      const n3 = (k + 1) * 3;
+      let stx = smoothTang[k3] + smoothTang[n3];
+      let sty = smoothTang[k3 + 1] + smoothTang[n3 + 1];
+      let stz = smoothTang[k3 + 2] + smoothTang[n3 + 2];
+      const sLen = Math.hypot(stx, sty, stz);
+      if (sLen < 1e-6) continue;
+      stx /= sLen;
+      sty /= sLen;
+      stz /= sLen;
+      const minStep = 0.04 * segLens[k];
+
+      const rowA = runBaseVert + k * ringStride;
+      const rowB = runBaseVert + (k + 1) * ringStride;
+      for (let j = 0; j < ringStride; j++) {
+        const a3 = (rowA + j) * 3;
+        const b3 = (rowB + j) * 3;
+        const dpx = positions[b3] - positions[a3];
+        const dpy = positions[b3 + 1] - positions[a3 + 1];
+        const dpz = positions[b3 + 2] - positions[a3 + 2];
+        const proj = dpx * stx + dpy * sty + dpz * stz;
+        if (proj < minStep) {
+          const shift = 0.5 * (minStep - proj);
+          positions[a3] -= shift * stx;
+          positions[a3 + 1] -= shift * sty;
+          positions[a3 + 2] -= shift * stz;
+          positions[b3] += shift * stx;
+          positions[b3 + 1] += shift * sty;
+          positions[b3 + 2] += shift * stz;
+        }
       }
     }
   }
@@ -251,11 +372,20 @@ export function buildYarnMesh(
 
   let totalVerts = 0;
   let totalIndices = 0;
+  let maxRunLen = 2;
   for (const [rStart, rEnd] of runs) {
     const len = rEnd - rStart + 1;
+    if (len > maxRunLen) maxRunLen = len;
     totalVerts += len * ringStride;
     totalIndices += (len - 1) * radialSegs * 6;
   }
+
+  const scratch: TubeScratch = {
+    rawTang: new Float32Array(maxRunLen * 3),
+    smoothTang: new Float32Array(maxRunLen * 3),
+    segLens: new Float32Array(maxRunLen),
+    curv: new Float32Array(maxRunLen * 3),
+  };
 
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
@@ -286,6 +416,7 @@ export function buildYarnMesh(
     positions,
     normals,
     tangents,
+    scratch,
   );
 
   // Populate physical-mm UVs (`uv.x = theta/2pi`, `uv.y = arcLength_mm`), radii, vertex colors, indices
@@ -474,6 +605,7 @@ export function buildYarnMesh(
         positions,
         normals,
         tangents,
+        scratch,
       );
       posAttr.needsUpdate = true;
       normAttr.needsUpdate = true;

@@ -140,15 +140,21 @@ export function buildSelvedgeTurn(
     patchCol?: number;
   },
 ): PointRecord[] {
-  const edgeX = prevPt.x + (options.side === "right" ? 0.20 * options.pitchX : -0.20 * options.pitchX);
-  const y0 = prevPt.y;
-  const y1 = nextPt.y;
-  const z0 = prevPt.z;
-  const z1 = nextPt.z;
   const isDummy = options.isDummy ?? true;
   const isPinned = options.isPinned ?? true;
   const patchRow = options.patchRow ?? 0;
   const patchCol = options.patchCol ?? 0;
+  let edgeX: number;
+  if (isDummy) {
+    edgeX = prevPt.x + (options.side === "right" ? 0.20 * options.pitchX : -0.20 * options.pitchX);
+  } else {
+    const inward = options.side === "right" ? -0.08 * options.pitchX : 0.08 * options.pitchX;
+    edgeX = 0.5 * (prevPt.x + nextPt.x) + inward;
+  }
+  const y0 = prevPt.y;
+  const y1 = nextPt.y;
+  const z0 = prevPt.z;
+  const z1 = nextPt.z;
 
   return [
     {

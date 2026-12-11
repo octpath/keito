@@ -45,6 +45,8 @@ export class EnergyWorkspace {
   readonly rollRightZ: Float64Array;
   readonly borFirstY: Float64Array;
   readonly borLastY: Float64Array;
+  readonly edgeColAX: Float64Array;
+  readonly edgeColBX: Float64Array;
 
   constructor(problem: CompiledRelaxationProblem) {
     const m = problem.numSegments;
@@ -59,6 +61,8 @@ export class EnergyWorkspace {
     this.rollRightZ = new Float64Array(problem.numRollCells);
     this.borFirstY = new Float64Array(problem.numBorRows);
     this.borLastY = new Float64Array(problem.numBorRows);
+    this.edgeColAX = new Float64Array(problem.numEdgeColGroups);
+    this.edgeColBX = new Float64Array(problem.numEdgeColGroups);
   }
 }
 
@@ -726,6 +730,43 @@ export function evaluateEnergyAndGradient(
         for (let k = 0; k < lPt.length; k++) {
           const r = lRid[k];
           grad[lPt[k] * 3 + 1] -= fy[r] / lCnt[r];
+        }
+      }
+    }
+
+    // 4k. Flat finished-edge rectangular blocking column X alignment (draw-in-invariant)
+    if (problem.numEdgeColGroups > 0) {
+      const nG = problem.numEdgeColGroups;
+      const ax = ws.edgeColAX;
+      const bx = ws.edgeColBX;
+      const aPt = problem.edgeColAPt;
+      const aGid = problem.edgeColAGid;
+      const aCnt = problem.edgeColACounts;
+      const bPt = problem.edgeColBPt;
+      const bGid = problem.edgeColBGid;
+      const bCnt = problem.edgeColBCounts;
+      const wArr = problem.edgeColWeights;
+
+      ax.fill(0);
+      bx.fill(0);
+      for (let k = 0; k < aPt.length; k++) ax[aGid[k]] += pos[aPt[k] * 3];
+      for (let k = 0; k < bPt.length; k++) bx[bGid[k]] += pos[bPt[k] * 3];
+
+      for (let g = 0; g < nG; g++) {
+        const dx = ax[g] / aCnt[g] - bx[g] / bCnt[g];
+        const wg = invR * wArr[g];
+        eBound += 0.5 * wg * dx * dx;
+        ax[g] = wg * dx; // reuse ax as per-group gradient
+      }
+
+      if (grad !== null) {
+        for (let k = 0; k < aPt.length; k++) {
+          const g = aGid[k];
+          grad[aPt[k] * 3] += ax[g] / aCnt[g];
+        }
+        for (let k = 0; k < bPt.length; k++) {
+          const g = bGid[k];
+          grad[bPt[k] * 3] -= ax[g] / bCnt[g];
         }
       }
     }
