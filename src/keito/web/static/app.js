@@ -4,7 +4,7 @@
  * 3-mode Thickness/Gauge/Mechanics state machine and modular Color controller.
  */
 
-import { createChartEditor } from "/static/chart_editor.js?v=20261211d";
+import { createChartEditor } from "/static/chart_editor.js?v=20261211e";
 
 let chartEditor = null;
 
@@ -2189,6 +2189,8 @@ function setActiveSwatchView(view) {
   $("swatchTopFigure").hidden = !showTop;
   $("swatchTopImg").hidden = !showTop;
   const mv = $("swatchModelViewer");
+  const isCircGlb = Boolean(res && res.knitting_mode === "circular");
+  mv.setAttribute("shadow-intensity", isCircGlb ? "0.75" : "0");
   mv.hidden = !showGlb;
   if (showGlb) {
     mv.cameraOrbit = "0deg 90deg auto";
@@ -2216,6 +2218,8 @@ function renderSwatchResult(result) {
   if (result.top_url) $("swatchTopImg").src = withCacheBuster(result.top_url, ts);
   else $("swatchTopImg").removeAttribute("src");
   const mv = $("swatchModelViewer");
+  const isCirc = Boolean(result && result.knitting_mode === "circular");
+  mv.setAttribute("shadow-intensity", isCirc ? "0.75" : "0");
   if (result.glb_url) {
     mv.cameraOrbit = "0deg 90deg auto";
     mv.fieldOfView = "22deg";

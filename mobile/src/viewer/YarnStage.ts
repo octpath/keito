@@ -10,7 +10,6 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { KnittingMode } from "../core/models/patch.ts";
 import type { YarnConfig } from "../core/models/yarn.ts";
 import type { BuiltFuzzFibers } from "./fuzzFibers.ts";
@@ -49,26 +48,69 @@ export const STUDIO_BG_HEX = 0x686b70;
 export const STUDIO_MACRO_FOV = 23;
 
 /**
- * 14 studio softbox light directions in camera-aligned (right, up, forward) coordinates:
- * 10 broad upper-right oblique softbox taps + 2 overhead wrap taps + 2 opposite fill taps.
- * Produces silky Cycles-like penumbras under cables and inside purl/stitch troughs.
+ * 14 camera-front studio softbox directions in camera-aligned (right, up, forward) coordinates:
+ * All samples stay cleanly in the front hemisphere (L · F_cam > 0.78) so front (+Z) knit faces
+ * always receive bright, even studio illumination matching Cycles front.webp (zero +Y top bias).
+ * 10 upper-left-front key softbox taps around (-0.38, +0.42, +1.00) + 4 right-front fill taps.
  */
 const SOFTBOX_LIGHT_SAMPLES: readonly (readonly [number, number, number])[] = [
-  [0.58, 0.54, 0.84],
-  [0.34, 0.66, 0.84],
-  [0.80, 0.40, 0.78],
-  [0.44, 0.34, 0.92],
-  [0.72, 0.68, 0.72],
-  [0.24, 0.48, 0.90],
-  [0.86, 0.56, 0.68],
-  [0.52, 0.78, 0.72],
-  [0.64, 0.24, 0.88],
-  [0.38, 0.58, 0.86],
-  [-0.08, 0.84, 0.66],
-  [0.14, 0.78, 0.72],
-  [-0.56, 0.42, 0.82],
-  [-0.42, 0.22, 0.90],
+  [-0.38, 0.42, 1.00],
+  [-0.54, 0.52, 0.96],
+  [-0.22, 0.54, 0.98],
+  [-0.56, 0.26, 0.98],
+  [-0.20, 0.28, 1.00],
+  [-0.44, 0.62, 0.94],
+  [-0.64, 0.38, 0.94],
+  [-0.10, 0.44, 1.00],
+  [-0.34, 0.16, 1.00],
+  [-0.48, 0.48, 0.96],
+  [0.36, 0.18, 1.00],
+  [0.50, 0.04, 0.96],
+  [0.28, -0.14, 0.98],
+  [0.44, 0.26, 0.96],
 ];
+
+/**
+ * Build a symmetric omnidirectional studio dome environment baked via PMREM.
+ * Unlike `RoomEnvironment` (whose bright panels sit only on the +Y ceiling), this symmetric
+ * 6-wall soft dome gives identical ambient irradiance to +Z front, -Z back, and +Y top normals.
+ */
+function createUniformStudioEnvironment(pmrem: THREE.PMREMGenerator): THREE.WebGLRenderTarget {
+  const envScene = new THREE.Scene();
+  const domeGeo = new THREE.SphereGeometry(20, 24, 16);
+  const domeMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0.74, 0.74, 0.75),
+    side: THREE.BackSide,
+  });
+  envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+  const panelGeo = new THREE.PlaneGeometry(10, 10);
+  const panelMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(1.08, 1.06, 1.03),
+    side: THREE.DoubleSide,
+  });
+  const dirs: readonly [number, number, number][] = [
+    [0, 0, 14],
+    [0, 0, -14],
+    [14, 0, 0],
+    [-14, 0, 0],
+    [0, 14, 0],
+    [0, -14, 0],
+  ];
+  for (const [px, py, pz] of dirs) {
+    const panel = new THREE.Mesh(panelGeo, panelMat);
+    panel.position.set(px, py, pz);
+    panel.lookAt(0, 0, 0);
+    envScene.add(panel);
+  }
+
+  const rt = pmrem.fromScene(envScene, 0.06);
+  domeGeo.dispose();
+  domeMat.dispose();
+  panelGeo.dispose();
+  panelMat.dispose();
+  return rt;
+}
 
 function halton(index: number, base: number): number {
   let f = 1.0;
@@ -215,13 +257,11 @@ export class YarnStage {
     this.renderer.toneMappingExposure = 1.02;
     container.appendChild(this.renderer.domElement);
 
-    // Balanced studio dome IBL calibrated against Cycles front.webp across 3 reference yarns
+    // Symmetric omnidirectional studio dome IBL (zero +Y ceiling bias -> front & top match!)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.envRenderTarget = createUniformStudioEnvironment(pmrem);
     this.scene.environment = this.envRenderTarget.texture;
-    this.scene.environmentIntensity = 0.38;
-    roomEnv.dispose();
+    this.scene.environmentIntensity = 0.34;
     pmrem.dispose();
 
     this.haloPipeline = new HaloRenderPipeline();
@@ -237,14 +277,15 @@ export class YarnStage {
       this.animActive = false;
     });
 
-    // Studio dome + camera-tracked 3-point lighting with gentle bounce self-shadow key light
-    // (shadow.intensity = 0.18 prevents dark curved-bend shadow blotches while grounding relief)
-    this.hemiLight = new THREE.HemisphereLight(0xfefcf9, 0xc8ccd4, 0.66);
+    // Camera-tracked front studio lighting rig (all lights follow observer's front hemisphere):
+    // Key upper-left-front, Fill lower-right-front, Rim top-back, Hemi aligned toward camera front.
+    this.hemiLight = new THREE.HemisphereLight(0xfefcf9, 0xd8dce4, 0.68);
+    this.hemiLight.position.set(0, 0.32, 0.95).normalize();
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfffaf2, 2.85);
+    this.keyLight = new THREE.DirectionalLight(0xfffaf4, 1.90);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.intensity = 0.18;
+    this.keyLight.shadow.intensity = 0.16;
     this.keyLight.shadow.mapSize.set(1024, 1024);
     this.keyLight.shadow.bias = -0.0005;
     this.keyLight.shadow.normalBias = 0.55;
@@ -252,8 +293,8 @@ export class YarnStage {
     this.keyLight.target.position.set(0, 0, 0);
     this.scene.add(this.keyLight, this.keyLight.target);
 
-    this.fillLight = new THREE.DirectionalLight(0xe8effa, 0.52);
-    this.rimLight = new THREE.DirectionalLight(0xfff2e0, 0.24);
+    this.fillLight = new THREE.DirectionalLight(0xf0f4fc, 0.58);
+    this.rimLight = new THREE.DirectionalLight(0xfff6ea, 1.05);
     this.scene.add(this.fillLight, this.rimLight);
 
     // Subtle soft contact drop-shadow plane grounding the knit piece against the studio backdrop
@@ -548,17 +589,26 @@ export class YarnStage {
       this.haloPipeline.prepareHalo(this.renderer, this.camera);
     }
 
-    // Keep key & fill intensities 100% identical to interactive 3D mode so Still and 3D views match
+    // Keep key, fill, rim & hemisphere aligned with the camera's front hemisphere (exact parity with 3D mode)
+    this.hemiLight.position
+      .copy(camDir)
+      .multiplyScalar(0.95)
+      .addScaledVector(trueUp, 0.32)
+      .normalize();
     this.fillLight.position
       .copy(camDir)
-      .multiplyScalar(0.76 * dist)
-      .addScaledVector(right, -0.82 * dist)
-      .addScaledVector(trueUp, -0.14 * dist);
+      .multiplyScalar(0.95)
+      .addScaledVector(right, 0.45)
+      .addScaledVector(trueUp, -0.22)
+      .normalize()
+      .multiplyScalar(dist);
     this.rimLight.position
       .copy(camDir)
-      .multiplyScalar(-0.72 * dist)
-      .addScaledVector(right, -0.22 * dist)
-      .addScaledVector(trueUp, 0.78 * dist);
+      .multiplyScalar(-0.51)
+      .addScaledVector(right, 0.18)
+      .addScaledVector(trueUp, 0.84)
+      .normalize()
+      .multiplyScalar(dist);
 
     const baseProj = this.camera.projectionMatrix.clone();
     const shadowHalf = this.currentScene
@@ -570,9 +620,11 @@ export class YarnStage {
       const [lr, lu, lf] = SOFTBOX_LIGHT_SAMPLES[k];
       this.keyLight.position
         .copy(camDir)
-        .multiplyScalar(lf * dist)
-        .addScaledVector(right, lr * dist)
-        .addScaledVector(trueUp, lu * dist);
+        .multiplyScalar(lf)
+        .addScaledVector(right, lr)
+        .addScaledVector(trueUp, lu)
+        .normalize()
+        .multiplyScalar(dist);
       this.keyLight.updateMatrixWorld(true);
 
       // Sub-pixel Halton(2,3) camera jitter for smooth SSAA
@@ -704,12 +756,24 @@ export class YarnStage {
     right.normalize();
     const trueUp = new THREE.Vector3().crossVectors(camDir, right).normalize();
 
-    // 40° oblique key light with tightly fitted shadow frustum for crisp stitch relief
+    // Camera-front studio lighting rig (all lights track observer's front hemisphere):
+    // - Key: upper-left-front (-0.38 R + 0.42 U + 1.00 F) -> N_front · L ≈ 0.87
+    // - Fill: lower-right-front (+0.45 R - 0.22 U + 0.95 F) -> N_front · L ≈ 0.88
+    // - Rim: top-back (+0.18 R + 0.84 U - 0.51 F) -> keeps top-facing crests balanced with front
+    // - Hemi: tilted toward camera front (+0.32 U + 0.95 F) -> zero dark ground cast on front/back
+    this.hemiLight.position
+      .copy(camDir)
+      .multiplyScalar(0.95)
+      .addScaledVector(trueUp, 0.32)
+      .normalize();
+
     this.keyLight.position
       .copy(camDir)
-      .multiplyScalar(0.84 * dist)
-      .addScaledVector(right, 0.58 * dist)
-      .addScaledVector(trueUp, 0.54 * dist);
+      .multiplyScalar(1.0)
+      .addScaledVector(right, -0.38)
+      .addScaledVector(trueUp, 0.42)
+      .normalize()
+      .multiplyScalar(dist);
     this.keyLight.target.position.copy(this.controls.target);
 
     const shadowHalf = this.currentScene
@@ -719,14 +783,18 @@ export class YarnStage {
 
     this.fillLight.position
       .copy(camDir)
-      .multiplyScalar(0.76 * dist)
-      .addScaledVector(right, -0.82 * dist)
-      .addScaledVector(trueUp, -0.14 * dist);
+      .multiplyScalar(0.95)
+      .addScaledVector(right, 0.45)
+      .addScaledVector(trueUp, -0.22)
+      .normalize()
+      .multiplyScalar(dist);
     this.rimLight.position
       .copy(camDir)
-      .multiplyScalar(-0.72 * dist)
-      .addScaledVector(right, -0.22 * dist)
-      .addScaledVector(trueUp, 0.78 * dist);
+      .multiplyScalar(-0.51)
+      .addScaledVector(right, 0.18)
+      .addScaledVector(trueUp, 0.84)
+      .normalize()
+      .multiplyScalar(dist);
   }
 
   private updateContactShadowPlacement(): void {

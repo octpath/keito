@@ -1,13 +1,15 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import {
+  compileRelaxationProblem,
   generateTopology,
   loadPresetPatches,
   loadPresetYarns,
   parsePatchText,
   resampleTopology,
+  runCpuRelaxationAsync,
 } from "../src/core/index.ts";
-import { buildYarnMesh } from "../src/viewer/yarnMeshBuilder.ts";
+import { buildYarnMesh, extractVisibleRuns } from "../src/viewer/yarnMeshBuilder.ts";
 
 describe("Three.js Yarn Tube Mesh Builder", () => {
   const yarns = new Map(loadPresetYarns().map((y) => [y.id, y.config]));
@@ -80,72 +82,135 @@ describe("Three.js Yarn Tube Mesh Builder", () => {
     bobbleBuilt.dispose();
   });
 
-  it("produces smooth cubic B-spline tubes with bounded radius rate-of-change and unit normals", () => {
+  it("guarantees zero swallowtail folds, outward CCW winding, and smooth radius transitions after relaxation", async () => {
     const bulky = yarns.get("undyed_heather_bulky")!;
-    const twinCables = patches.get("aran_twin_cables_14x10")!;
-    const res = resampleTopology(generateTopology(twinCables, bulky), bulky);
-    const built = buildYarnMesh(res, bulky, { radialSegments: 10, subdivisions: 3 });
-    const pos = built.yarnMesh.geometry.getAttribute("position") as THREE.BufferAttribute;
-    const norm = built.yarnMesh.geometry.getAttribute("normal") as THREE.BufferAttribute;
-    const tang = built.yarnMesh.geometry.getAttribute("aYarnTangent") as THREE.BufferAttribute;
-    const ringStride = 11;
-    const numRings = Math.floor(pos.count / ringStride);
-    // 3x visual B-spline subdivision should yield ~3x ring count vs coarse physics points
-    expect(numRings).toBeGreaterThan(built.visibleVertexCount * 2.5);
-    expect(built.yarnMesh.castShadow).toBe(true);
-    expect(built.yarnMesh.receiveShadow).toBe(true);
+    const radialSegs = 10;
+    const ringStride = radialSegs + 1;
+    const subdiv = 3;
 
-    let maxNormErr = 0;
-    let maxTangErr = 0;
-    let maxRadiusRate = 0;
-    let prevCx = 0;
-    let prevCy = 0;
-    let prevCz = 0;
-    const prevRad = new Float64Array(ringStride);
+    for (const patchId of ["aran_twin_cables_14x10", "seed_swatch_10x10"] as const) {
+      const patch = patches.get(patchId)!;
+      const res = resampleTopology(generateTopology(patch, bulky), bulky);
+      const prob = compileRelaxationProblem(res, bulky, { quality: "fast" });
+      const relaxed = await runCpuRelaxationAsync(prob, { snapshotInterval: 100, yieldInterval: 40 });
 
-    for (let k = 0; k < numRings; k++) {
-      const row = k * ringStride;
-      let cx = 0;
-      let cy = 0;
-      let cz = 0;
-      for (let j = 0; j < ringStride - 1; j++) {
-        cx += pos.getX(row + j);
-        cy += pos.getY(row + j);
-        cz += pos.getZ(row + j);
-        const nx = norm.getX(row + j);
-        const ny = norm.getY(row + j);
-        const nz = norm.getZ(row + j);
-        const nErr = Math.abs(Math.hypot(nx, ny, nz) - 1.0);
-        if (nErr > maxNormErr) maxNormErr = nErr;
-        const tx = tang.getX(row + j);
-        const ty = tang.getY(row + j);
-        const tz = tang.getZ(row + j);
-        const tErr = Math.abs(Math.hypot(tx, ty, tz) - 1.0);
-        if (tErr > maxTangErr) maxTangErr = tErr;
-      }
-      cx /= ringStride - 1;
-      cy /= ringStride - 1;
-      cz /= ringStride - 1;
+      const built = buildYarnMesh(res, bulky, { radialSegments: radialSegs, subdivisions: subdiv });
+      built.updatePositions(relaxed.positions);
 
-      const ds = k > 0 ? Math.hypot(cx - prevCx, cy - prevCy, cz - prevCz) : 0;
-      for (let j = 0; j < ringStride; j++) {
-        const r = Math.hypot(pos.getX(row + j) - cx, pos.getY(row + j) - cy, pos.getZ(row + j) - cz);
-        expect(Number.isFinite(r)).toBe(true);
-        if (k > 0 && ds > 0.05 && ds < 4.0) {
-          const rate = Math.abs(r - prevRad[j]) / ds;
-          if (rate > maxRadiusRate) maxRadiusRate = rate;
+      const pos = built.yarnMesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+      const norm = built.yarnMesh.geometry.getAttribute("normal") as THREE.BufferAttribute;
+      const tang = built.yarnMesh.geometry.getAttribute("aYarnTangent") as THREE.BufferAttribute;
+      const idx = built.yarnMesh.geometry.getIndex()!;
+
+      expect(built.yarnMesh.castShadow).toBe(true);
+      expect(built.yarnMesh.receiveShadow).toBe(true);
+      expect(built.material.side).toBe(THREE.FrontSide);
+
+      // 1. Outward CCW winding check across 100% of triangles (prevents WebGL FrontSide culling!)
+      let invertedFaces = 0;
+      const triCount = Math.floor(idx.count / 3);
+      for (let t = 0; t < triCount; t++) {
+        const i0 = idx.getX(t * 3);
+        const i1 = idx.getX(t * 3 + 1);
+        const i2 = idx.getX(t * 3 + 2);
+        const e1x = pos.getX(i1) - pos.getX(i0);
+        const e1y = pos.getY(i1) - pos.getY(i0);
+        const e1z = pos.getZ(i1) - pos.getZ(i0);
+        const e2x = pos.getX(i2) - pos.getX(i0);
+        const e2y = pos.getY(i2) - pos.getY(i0);
+        const e2z = pos.getZ(i2) - pos.getZ(i0);
+        const fnx = e1y * e2z - e1z * e2y;
+        const fny = e1z * e2x - e1x * e2z;
+        const fnz = e1x * e2y - e1y * e2x;
+        const fLen = Math.hypot(fnx, fny, fnz);
+        if (fLen < 1e-10) continue;
+        const vnx = norm.getX(i0) + norm.getX(i1) + norm.getX(i2);
+        const vny = norm.getY(i0) + norm.getY(i1) + norm.getY(i2);
+        const vnz = norm.getZ(i0) + norm.getZ(i1) + norm.getZ(i2);
+        if (fnx * vnx + fny * vny + fnz * vnz <= 0) {
+          invertedFaces++;
         }
-        prevRad[j] = r;
       }
-      prevCx = cx;
-      prevCy = cy;
-      prevCz = cz;
-    }
+      expect(invertedFaces).toBe(0);
 
-    expect(maxNormErr).toBeLessThan(1e-3);
-    expect(maxTangErr).toBeLessThan(1e-3);
-    // Strict anti-ledge guarantee: |r_{i+1} - r_i| / ds < 0.08 across every bend
-    expect(maxRadiusRate).toBeLessThan(0.08);
-    built.dispose();
-  });
+      // 2. Zero swallowtail backward folds & bounded effective radius rate-of-change (< 0.08)
+      const runs = extractVisibleRuns(res.isDummy);
+      let backwardFolds = 0;
+      let maxRadiusRate = 0;
+      let maxNormErr = 0;
+      let maxTangErr = 0;
+      let baseV = 0;
+
+      for (const [rStart, rEnd] of runs) {
+        const subLen = (rEnd - rStart) * subdiv + 1;
+        const prevRad = new Float64Array(ringStride);
+        let prevCx = 0;
+        let prevCy = 0;
+        let prevCz = 0;
+
+        for (let s = 0; s < subLen; s++) {
+          const row = baseV + s * ringStride;
+          // Compute exact centerline via opposing ring diameter pairs (invariant to one-sided inner compression?
+          // Use the uncompressed outer arc midpoint or check per-angle radius rate directly!)
+          // Actually compute ring center as mean of ring vertices for ds, and use max-pair center
+          let cx = 0;
+          let cy = 0;
+          let cz = 0;
+          for (let j = 0; j < radialSegs; j++) {
+            cx += pos.getX(row + j);
+            cy += pos.getY(row + j);
+            cz += pos.getZ(row + j);
+            const nErr = Math.abs(
+              Math.hypot(norm.getX(row + j), norm.getY(row + j), norm.getZ(row + j)) - 1.0,
+            );
+            if (nErr > maxNormErr) maxNormErr = nErr;
+            const tErr = Math.abs(
+              Math.hypot(tang.getX(row + j), tang.getY(row + j), tang.getZ(row + j)) - 1.0,
+            );
+            if (tErr > maxTangErr) maxTangErr = tErr;
+          }
+          cx /= radialSegs;
+          cy /= radialSegs;
+          cz /= radialSegs;
+
+          const ds = s > 0 ? Math.hypot(cx - prevCx, cy - prevCy, cz - prevCz) : 0;
+          for (let j = 0; j < ringStride; j++) {
+            const r = Math.hypot(pos.getX(row + j) - cx, pos.getY(row + j) - cy, pos.getZ(row + j) - cz);
+            expect(Number.isFinite(r)).toBe(true);
+            if (s > 0 && ds > 0.05) {
+              const rate = Math.abs(r - prevRad[j]) / ds;
+              if (rate > maxRadiusRate) maxRadiusRate = rate;
+            }
+            prevRad[j] = r;
+          }
+
+          if (s > 0) {
+            const rowPrev = baseV + (s - 1) * ringStride;
+            const tx = 0.5 * (tang.getX(rowPrev) + tang.getX(row));
+            const ty = 0.5 * (tang.getY(rowPrev) + tang.getY(row));
+            const tz = 0.5 * (tang.getZ(rowPrev) + tang.getZ(row));
+            const tLen = Math.hypot(tx, ty, tz) || 1.0;
+            for (let j = 0; j < ringStride; j++) {
+              const dx = pos.getX(row + j) - pos.getX(rowPrev + j);
+              const dy = pos.getY(row + j) - pos.getY(rowPrev + j);
+              const dz = pos.getZ(row + j) - pos.getZ(rowPrev + j);
+              if ((dx * tx + dy * ty + dz * tz) / tLen <= 0) {
+                backwardFolds++;
+              }
+            }
+          }
+          prevCx = cx;
+          prevCy = cy;
+          prevCz = cz;
+        }
+        baseV += subLen * ringStride + 2;
+      }
+
+      expect(maxNormErr).toBeLessThan(1e-3);
+      expect(maxTangErr).toBeLessThan(1e-3);
+      expect(backwardFolds).toBe(0);
+      expect(maxRadiusRate).toBeLessThan(0.08);
+      built.dispose();
+    }
+  }, 30_000);
 });

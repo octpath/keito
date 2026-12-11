@@ -540,11 +540,10 @@ const LIGHTS_PHYSICAL_INJECT = /* glsl */ `
 const LIGHTS_END_INJECT = /* glsl */ `
 #include <lights_fragment_end>
 {
-  // Cycles-calibrated matte wool shading (verified within +-0.05 sRGB against Cycles front.webp
-  // across heather melange, warm brown solid, and natural cream solid):
+  // Cycles-calibrated matte wool shading with camera-front studio rig:
   // 1) Smooth view-consistent inter-stitch cavity visibility (zero shadow-map blotches on bends)
   float keitoNdotV = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.04, 1.0);
-  float keitoValleyVis = clamp(0.60 + 0.40 * pow(keitoNdotV, 0.78), 0.56, 1.0);
+  float keitoValleyVis = clamp(0.64 + 0.36 * pow(keitoNdotV, 0.68), 0.60, 1.0);
   reflectedLight.indirectDiffuse *= keitoValleyVis;
 
   // 2) Nonlinear wool microfiber scatter & soft 4-bounce GI lift (lifts warm taupe/brown into
@@ -554,14 +553,14 @@ const LIGHTS_END_INJECT = /* glsl */ `
   float keitoDiffLuma = dot(diffuseColor.rgb, keitoLumaW);
   float keitoEffIrr = clamp(dot(keitoBaseRad, keitoLumaW) / max(keitoDiffLuma, 0.015), 0.10, 2.5);
   vec3 keitoSoftCol = mix(diffuseColor.rgb, vec3(keitoDiffLuma), 0.22);
-  vec3 keitoWoolLift = max(pow(max(keitoSoftCol, vec3(1e-4)), vec3(0.55)) - diffuseColor.rgb, vec3(0.0));
+  vec3 keitoWoolLift = max(pow(max(keitoSoftCol, vec3(1e-4)), vec3(0.56)) - diffuseColor.rgb, vec3(0.0));
   float keitoMidW = clamp(1.0 - max(keitoDiffLuma - 0.35, 0.0) / 0.65, 0.18, 1.0);
   vec3 keitoFuzzVeil = mix(diffuseColor.rgb, vec3(0.36, 0.34, 0.32), 0.45) * uFuzzVeil * keitoValleyVis;
   reflectedLight.indirectDiffuse += keitoWoolLift * keitoEffIrr * 0.76 * keitoMidW + keitoFuzzVeil;
 
-  // 3) Smooth AgX-like highlight shoulder so creams stay velvety (~0.77-0.83 sRGB) while midtones shine
+  // 3) Smooth AgX-like highlight shoulder so creams stay velvety (~0.78-0.83 sRGB) while midtones shine
   vec3 keitoTotalDiff = max(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, vec3(0.0));
-  vec3 keitoShoulder = 1.0 / (1.0 + 0.44 * keitoTotalDiff);
+  vec3 keitoShoulder = 1.0 / (1.0 + 0.38 * keitoTotalDiff);
   reflectedLight.directDiffuse *= keitoShoulder;
   reflectedLight.indirectDiffuse *= keitoShoulder;
 }
@@ -578,6 +577,7 @@ export function createProceduralYarnMaterial(yarn: YarnConfig): ProceduralYarnMa
   const mat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     vertexColors: true,
+    side: THREE.FrontSide,
     roughness: params.roughness,
     metalness: 0.0,
     ior: 1.22,
@@ -592,7 +592,7 @@ export function createProceduralYarnMaterial(yarn: YarnConfig): ProceduralYarnMa
     enumerable: true,
   });
 
-  mat.customProgramCacheKey = () => "keito-procedural-yarn-v5";
+  mat.customProgramCacheKey = () => "keito-procedural-yarn-v6";
 
   mat.onBeforeCompile = (shader) => {
     for (const [k, v] of Object.entries(uniforms)) {

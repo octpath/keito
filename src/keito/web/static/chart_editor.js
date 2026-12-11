@@ -3043,6 +3043,8 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     $("chartTopFigure").hidden = !showTop;
     $("chartTopImg").hidden = !showTop;
     const mv = $("chartModelViewer");
+    const isCircGlb = Boolean(res && res.knitting_mode === "circular");
+    mv.setAttribute("shadow-intensity", isCircGlb ? "0.75" : "0");
     mv.hidden = !showGlb;
     if (showGlb) {
       mv.cameraOrbit = "0deg 90deg auto";
@@ -3070,6 +3072,8 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     if (result.top_url) $("chartTopImg").src = withCacheBuster(result.top_url, ts);
     else $("chartTopImg").removeAttribute("src");
     const mv = $("chartModelViewer");
+    const isCirc = Boolean(result && result.knitting_mode === "circular");
+    mv.setAttribute("shadow-intensity", isCirc ? "0.75" : "0");
     if (result.glb_url) {
       mv.cameraOrbit = "0deg 90deg auto";
       mv.fieldOfView = "22deg";
