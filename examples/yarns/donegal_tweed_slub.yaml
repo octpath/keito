@@ -1,7 +1,7 @@
 schema_version: 1
 id: donegal_tweed_slub
-name: Donegal Oatmeal Tweed (Slub)
-description: Rustic tweed woolen-spun yarn with colorful neps and gentle slub thickness variation.
+name: "[アラン] ドネガル風ネップツイード（オートミール）"
+description: 彩り豊かなネップと穏やかなスラブムラを持つ紡毛調オートミールツイード糸。
 
 color:
   pattern: tweed

@@ -1,7 +1,7 @@
 schema_version: 1
 id: handspun_slub_aran
-name: Handspun Indigo Slub (Thick-and-Thin)
-description: Pronounced thick-and-thin single-to-2ply handspun slub wool with physical radius modulation.
+name: "[アラン] 手紡ぎ風インディゴスラブ（太細ムラ）"
+description: 糸の太細ムラが物理形状にも反映される手紡ぎ風インディゴ杢のスラブウール。
 
 color:
   pattern: melange

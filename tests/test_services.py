@@ -480,8 +480,8 @@ def test_swatch_service_in_memory_patch_and_content_cache(
     patch_b, _, _, hash_b = parse_grid_or_csv(grid=grid, name="draft_b")
     assert hash_a == hash_b
 
-    yarn_a = load_yarn_file(EXAMPLES_YARNS / "wool_solid_aran.yaml")
-    yarn_b = load_yarn_file(EXAMPLES_YARNS / "wool_solid_aran_crimson.yaml")
+    yarn_a = load_yarn_file(EXAMPLES_YARNS / "worsted_wool_solid.yaml")
+    yarn_b = load_yarn_file(EXAMPLES_YARNS / "short_gradient_worsted.yaml")
 
     res1 = svc.render_patch_swatch(
         patch_a,
@@ -510,8 +510,8 @@ def test_swatch_service_in_memory_patch_and_content_cache(
 
 def test_fast_strand_preview_generates_png_and_reflects_fuzz() -> None:
     svc = FastStrandPreviewService(width=320, height=100, texture_res=128)
-    solid = load_yarn_file(EXAMPLES_YARNS / "wool_solid_aran_crimson.yaml")
-    melange = load_yarn_file(EXAMPLES_YARNS / "heather_melange_dk.yaml")
+    solid = load_yarn_file(EXAMPLES_YARNS / "worsted_wool_solid.yaml")
+    melange = load_yarn_file(EXAMPLES_YARNS / "undyed_heather_bulky.yaml")
     tweed = load_yarn_file(EXAMPLES_YARNS / "donegal_tweed_slub.yaml")
     mohair = load_yarn_file(EXAMPLES_YARNS / "brushed_alpaca_mohair_aran.yaml")
 
@@ -567,8 +567,8 @@ def test_swatch_service_cache_reuse_and_progress_events(
     assert len(listed) == 1
     assert listed[0].id == "tiny_4x4"
 
-    yarn_a = load_yarn_file(EXAMPLES_YARNS / "wool_solid_aran.yaml")
-    yarn_b = load_yarn_file(EXAMPLES_YARNS / "wool_solid_aran_crimson.yaml")
+    yarn_a = load_yarn_file(EXAMPLES_YARNS / "worsted_wool_solid.yaml")
+    yarn_b = load_yarn_file(EXAMPLES_YARNS / "short_gradient_worsted.yaml")
     assert yarn_a.physics_cache_key() == yarn_b.physics_cache_key()
 
     events_1: list[LogEvent] = []

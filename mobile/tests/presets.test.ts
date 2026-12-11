@@ -20,9 +20,20 @@ import {
 describe("KEITO-Mobile Presets & Domain Models", () => {
   it("loads and round-trips every built-in yarn preset from ../examples/yarns/", () => {
     const yarns = loadPresetYarns();
-    expect(yarns.length).toBeGreaterThanOrEqual(8);
+    expect(yarns.length).toBeGreaterThanOrEqual(10);
+
+    // Built-in preset yarns are sorted from thickest to thinnest effective diameter
+    for (let i = 1; i < yarns.length; i++) {
+      expect(getYarnDiameterMm(yarns[i - 1].config)).toBeGreaterThanOrEqual(
+        getYarnDiameterMm(yarns[i].config),
+      );
+    }
 
     const ids = yarns.map((y) => y.id);
+    expect(ids).toContain("undyed_heather_bulky");
+    expect(ids).toContain("worsted_wool_solid");
+    expect(ids).toContain("short_gradient_worsted");
+    expect(ids).toContain("undyed_wool_fingering");
     expect(ids).toContain("wool_solid_aran");
     expect(ids).toContain("variegated_autumn_dk");
     expect(ids).toContain("handspun_slub_aran");
@@ -47,9 +58,12 @@ describe("KEITO-Mobile Presets & Domain Models", () => {
 
   it("loads and round-trips every built-in patch preset from ../examples/patches/", () => {
     const patches = loadPresetPatches();
-    expect(patches.length).toBeGreaterThanOrEqual(10);
+    expect(patches.length).toBeGreaterThanOrEqual(11);
 
     const ids = patches.map((p) => p.id);
+    expect(ids).toContain("aran_twin_cables_14x10");
+    expect(ids).toContain("seed_swatch_10x10");
+    expect(ids).toContain("twisted_rib_10x10");
     expect(ids).toContain("basic_stockinette");
     expect(ids).toContain("aran_diamond_15x12");
     expect(ids).toContain("beanie_rib_crown_hat");

@@ -121,8 +121,8 @@ npm run dev
 | `keito validate` | パッチ CSV・糸 YAML の構文と整合性を検証 | `uv run keito validate --patch examples/patches/aran_diamond_15x12.csv --yarn examples/yarns/wool_solid_aran.yaml` |
 | `keito relax` | PyTorch 物理緩和を実行し JSON キャッシュ＆デバッグ HTML を出力 | `uv run keito relax --patch examples/patches/aran_cable_8x6.csv --yarn examples/yarns/wool_solid_aran.yaml` |
 | `keito render` | 物理緩和＋Blender 4.2 レンダリング（`.webp` / `.glb`）を実行 | `uv run keito render --patch examples/patches/beanie_rib_crown_hat.csv --yarn examples/yarns/variegated_autumn_dk.yaml` |
-| `keito preview` | 既存緩和キャッシュ JSON から糸の色・質感だけ高速着せ替え描画 | `uv run keito preview --cache outputs/cache/patch__yarn.json --yarn examples/yarns/wool_solid_aran_crimson.yaml` |
-| `keito batch` | 1 つの編み図に対し複数糸を一括シミュレートし比較カタログ HTML を生成 | `uv run keito batch --patch examples/patches/aran_twin_cables_14x18.csv --yarn-dir examples/yarns` |
+| `keito preview` | 既存緩和キャッシュ JSON から糸の色・質感だけ高速着せ替え描画 | `uv run keito preview --cache outputs/cache/patch__yarn.json --yarn examples/yarns/short_gradient_worsted.yaml` |
+| `keito batch` | 1 つの編み図に対し複数糸を一括シミュレートし比較カタログ HTML を生成 | `uv run keito batch --patch examples/patches/aran_twin_cables_14x10.csv --yarn-dir examples/yarns` |
 | `keito pdf` | 多視点 3D 画像＋1 ページ全体収めベクター JIS 編み図のレシピ PDF を生成 | `uv run keito pdf --patch examples/patches/beanie_rib_crown_hat.csv --yarn examples/yarns/variegated_autumn_dk.yaml` |
 
 ---

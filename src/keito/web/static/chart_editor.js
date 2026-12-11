@@ -2801,7 +2801,9 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     for (const p of presetPatches) {
       const opt = document.createElement("option");
       opt.value = `preset:${p.id}`;
-      opt.textContent = `${p.id} (${p.num_cols}目×${p.num_rows}段)`;
+      const label = p.name || p.id;
+      const hasDims = label.includes("目") && label.includes("段");
+      opt.textContent = hasDims ? label : `${label} (${p.num_cols}目×${p.num_rows}段)`;
       pGrp.appendChild(opt);
     }
     select.appendChild(pGrp);
@@ -2926,7 +2928,17 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     select.innerHTML = "";
 
     const userYarns = yarns.filter((y) => y.source === "user");
-    const presetYarns = yarns.filter((y) => y.source !== "user");
+    const presetYarns = yarns
+      .filter((y) => y.source !== "user")
+      .sort((a, b) => {
+        const ra = Number(
+          a.config?.thickness?.radius_mm ?? (a.config?.thickness?.diameter_mm ?? 0) * 0.5,
+        );
+        const rb = Number(
+          b.config?.thickness?.radius_mm ?? (b.config?.thickness?.diameter_mm ?? 0) * 0.5,
+        );
+        return rb - ra || String(a.id).localeCompare(String(b.id));
+      });
 
     if (userYarns.length > 0) {
       const grp = document.createElement("optgroup");
@@ -2952,7 +2964,10 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     if (prev && Array.from(select.options).some((o) => o.value === prev)) {
       select.value = prev;
     } else {
-      const def = yarns.find((y) => y.id === "wool_solid_aran") || yarns[0];
+      const def =
+        yarns.find((y) => y.id === "undyed_heather_bulky") ||
+        yarns.find((y) => y.id === "wool_solid_aran") ||
+        yarns[0];
       if (def) select.value = `${def.source}:${def.id}`;
     }
   }

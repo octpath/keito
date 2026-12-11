@@ -564,8 +564,10 @@ async function bootstrap(): Promise<void> {
   await yarnEditor.refreshLibraryList();
   await chartEditor.refreshLibraryList();
 
-  const initYarnId = savedState.lastYarnId ?? "wool_solid_aran";
-  const initPatchId = savedState.lastPatchId ?? "aran_diamond_15x12";
+  const DEFAULT_YARN_ID = "undyed_heather_bulky";
+  const DEFAULT_PATCH_ID = "aran_twin_cables_14x10";
+  const initYarnId = savedState.lastYarnId ?? DEFAULT_YARN_ID;
+  const initPatchId = savedState.lastPatchId ?? DEFAULT_PATCH_ID;
   await yarnEditor.loadRecordById(initYarnId);
   await chartEditor.loadRecordById(initPatchId);
 }

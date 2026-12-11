@@ -72,8 +72,8 @@ def test_static_ui_and_health(tmp_path: Path) -> None:
     assert js_res.status_code == 200
     assert "surf.slub" not in js_res.text
     assert "thick.slub" in js_res.text
-    assert "wool_solid_aran" in js_res.text
-    assert "aran_twin_cables_14x18" in js_res.text
+    assert "undyed_heather_bulky" in js_res.text
+    assert "aran_twin_cables_14x10" in js_res.text
 
     # Ensure unambiguous delete labels, column ops, 10x10 new-chart default, and Japanese weights
     assert "編み図を削除" in res.text
@@ -421,13 +421,16 @@ def test_yarn_api_crud_validate_and_strand_preview(tmp_path: Path) -> None:
     res = client.get("/api/yarns")
     assert res.status_code == 200
     yarns = res.json()["yarns"]
-    assert len(yarns) >= 6
-    crimson = next(y for y in yarns if y["id"] == "wool_solid_aran_crimson")
+    assert len(yarns) >= 10
+    # Presets are ordered from thickest to thinnest effective thickness
+    preset_radii = [y["config"]["thickness"]["radius_mm"] for y in yarns if y["source"] == "preset"]
+    assert preset_radii == sorted(preset_radii, reverse=True)
+    worsted = next(y for y in yarns if y["id"] == "worsted_wool_solid")
 
     # Validate endpoint returns normalized gauge + YAML + cache compatibility
     val_res = client.post(
         "/api/yarns/validate",
-        json={"yarn": crimson["config"], "reference_key": crimson["physics_cache_key"]},
+        json={"yarn": worsted["config"], "reference_key": worsted["physics_cache_key"]},
     )
     assert val_res.status_code == 200
     val_data = val_res.json()
@@ -440,12 +443,12 @@ def test_yarn_api_crud_validate_and_strand_preview(tmp_path: Path) -> None:
     assert bad_res.status_code == 422
 
     # Save new user yarn (with `plump: true` roundtrip)
-    custom = dict(crimson["config"])
+    custom = dict(worsted["config"])
     custom["name"] = "Studio Test Mint"
     custom["thickness"] = {
         "diameter_mm": 3.8,
         "plump": True,
-        "slub": crimson["config"]["thickness"]["slub"],
+        "slub": worsted["config"]["thickness"]["slub"],
     }
     custom["color"] = {"pattern": "solid", "base_color": "#74c69d", "variation": 0.03}
     save_res = client.post(
@@ -471,7 +474,7 @@ def test_yarn_api_crud_validate_and_strand_preview(tmp_path: Path) -> None:
     assert strand_res.content.startswith(b"\x89PNG\r\n\x1a\n")
 
     # Cannot delete read-only preset
-    del_preset = client.delete("/api/yarns/wool_solid_aran_crimson")
+    del_preset = client.delete("/api/yarns/worsted_wool_solid")
     assert del_preset.status_code == 403
 
     # Can delete user yarn
@@ -624,7 +627,7 @@ def test_patch_crud_and_in_memory_swatch_preview(
     assert client.delete("/api/patches/aran_diamond_15x12").status_code == 403
 
     # Trigger 3D swatch preview directly from unsaved in-memory `patch_grid`
-    yarn_cfg = client.get("/api/yarns/wool_solid_aran").json()["config"]
+    yarn_cfg = client.get("/api/yarns/worsted_wool_solid").json()["config"]
     start_res = client.post(
         "/api/preview/swatch",
         json={
@@ -642,14 +645,14 @@ def test_patch_crud_and_in_memory_swatch_preview(
     assert sse.status_code == 200
     assert "event: done" in sse.text
 
-    # Second preview of identical grid with reskinned crimson yarn reports cache reuse!
-    crimson_cfg = client.get("/api/yarns/wool_solid_aran_crimson").json()["config"]
+    # Second preview of identical grid with matching-physics gradient yarn reports cache reuse!
+    reskin_cfg = client.get("/api/yarns/short_gradient_worsted").json()["config"]
     start_res2 = client.post(
         "/api/preview/swatch",
         json={
             "patch_grid": draft_grid,
             "patch_name": "unsaved_editor_chart_reskin",
-            "yarn": crimson_cfg,
+            "yarn": reskin_cfg,
             "samples": 16,
             "width": 256,
             "iterations": 50,

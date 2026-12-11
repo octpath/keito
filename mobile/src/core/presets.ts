@@ -4,7 +4,7 @@
 
 import { PRESET_PATCHES_RAW, PRESET_YARNS_RAW } from "virtual:keito-presets";
 import { parsePatchText, type Patch } from "./models/patch.ts";
-import { parseYarnYaml, type YarnConfig } from "./models/yarn.ts";
+import { getYarnDiameterMm, parseYarnYaml, type YarnConfig } from "./models/yarn.ts";
 
 export interface PresetYarnEntry {
   readonly id: string;
@@ -29,7 +29,10 @@ export function loadPresetYarns(): PresetYarnEntry[] {
       rawYaml: item.content,
       config,
     };
-  });
+  }).sort(
+    (a, b) =>
+      getYarnDiameterMm(b.config) - getYarnDiameterMm(a.config) || a.id.localeCompare(b.id),
+  );
 }
 
 export function loadPresetPatches(): PresetPatchEntry[] {

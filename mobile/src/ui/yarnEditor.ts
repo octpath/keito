@@ -76,7 +76,8 @@ export function mountYarnEditor(
   callbacks: YarnEditorCallbacks,
 ): YarnEditorHandle {
   let yarns: LibraryYarnRecord[] = [];
-  let activeRecordId = "wool_solid_aran";
+  const DEFAULT_YARN_ID = "undyed_heather_bulky";
+  let activeRecordId = DEFAULT_YARN_ID;
   let activeSource: "preset" | "user" = "preset";
   let dirty = false;
 
@@ -1360,7 +1361,13 @@ export function mountYarnEditor(
     yarns = await library.listYarns();
     yarnSelect.innerHTML = "";
     const userItems = yarns.filter((y) => y.source === "user");
-    const presetItems = yarns.filter((y) => y.source === "preset");
+    const presetItems = yarns
+      .filter((y) => y.source === "preset")
+      .sort(
+        (a, b) =>
+          getYarnDiameterMm(b.config) - getYarnDiameterMm(a.config) ||
+          a.id.localeCompare(b.id),
+      );
 
     if (userItems.length > 0) {
       const grp = document.createElement("optgroup");
@@ -1388,7 +1395,11 @@ export function mountYarnEditor(
 
   const loadRecordById = async (id: string) => {
     if (yarns.length === 0) await refreshLibraryList();
-    const rec = yarns.find((y) => y.id === id) ?? yarns[0];
+    const rec =
+      yarns.find((y) => y.id === id) ??
+      yarns.find((y) => y.id === DEFAULT_YARN_ID) ??
+      yarns.find((y) => y.id === "wool_solid_aran") ??
+      yarns[0];
     if (!rec) return;
     populateFromRecord(rec);
   };
@@ -1434,7 +1445,10 @@ export function mountYarnEditor(
     if (activeSource !== "user") return;
     await library.deleteUserYarn(activeRecordId);
     await refreshLibraryList();
-    const fallback = yarns.find((y) => y.id === "wool_solid_aran") ?? yarns[0];
+    const fallback =
+      yarns.find((y) => y.id === DEFAULT_YARN_ID) ??
+      yarns.find((y) => y.id === "wool_solid_aran") ??
+      yarns[0];
     if (fallback) await loadRecordById(fallback.id);
     showNotice("マイ糸を削除しました");
   });

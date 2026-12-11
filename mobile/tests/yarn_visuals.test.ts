@@ -27,7 +27,7 @@ describe("Phase M3 Procedural Yarn Visuals, 2-Layer Halo, Tangent Fuzz & Strand 
   const patches = new Map(loadPresetPatches().map((p) => [p.id, p.patch]));
 
   const wool = yarnById.get("wool_solid_aran")!;
-  const melange = yarnById.get("heather_melange_dk")!;
+  const melange = yarnById.get("undyed_heather_bulky")!;
   const tweed = yarnById.get("donegal_tweed_slub")!;
   const mohair = yarnById.get("brushed_alpaca_mohair_aran")!;
   const autumnGrad = yarnById.get("variegated_autumn_dk")!;

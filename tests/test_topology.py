@@ -9,7 +9,7 @@ import pytest
 
 from keito.cli import main as cli_main
 from keito.models.patch import BasicStitch, CableLayer
-from keito.parsers import load_yarn_file, parse_patch_file, parse_patch_text
+from keito.parsers import load_yarn_file, load_yarn_yaml, parse_patch_file, parse_patch_text
 from keito.render import build_topology_figure, export_topology_html
 from keito.topology import (
     TopologyConfig,
@@ -21,8 +21,36 @@ from keito.topology.builder import _build_padded_grid, _compute_forward_links
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ARAN_YARN_PATH = REPO_ROOT / "examples" / "yarns" / "wool_solid_aran.yaml"
-MELANGE_YARN_PATH = REPO_ROOT / "examples" / "yarns" / "heather_melange_dk.yaml"
 PATCH_FILES = sorted((REPO_ROOT / "examples" / "patches").iterdir())
+
+RELATIVE_GAUGE_MELANGE_YAML = """
+schema_version: 1
+id: relative_melange_dk_inline
+name: Relative Gauge Melange DK
+color:
+  pattern: melange
+  colors: ["#3B5249", "#5E7A6E", "#A7B8AE"]
+  weights: [0.55, 0.30, 0.15]
+  granularity: 0.35
+thickness:
+  diameter_mm: 2.2
+gauge:
+  mode: relative
+  loop_length_ratio: 11.4
+  aspect_ratio: 0.75
+surface:
+  fuzz:
+    density: 0.18
+    length_mm: 1.05
+  luster:
+    roughness: 0.72
+    sheen: 0.65
+  twist:
+    plies: 3
+    pitch_mm: 6.5
+    direction: Z
+    definition: 0.55
+"""
 
 
 @pytest.fixture(scope="module")
@@ -32,7 +60,7 @@ def aran_yarn():
 
 @pytest.fixture(scope="module")
 def melange_yarn():
-    return load_yarn_file(MELANGE_YARN_PATH)
+    return load_yarn_yaml(RELATIVE_GAUGE_MELANGE_YAML)
 
 
 class TestTopologyScaleAndPadding:

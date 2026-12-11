@@ -114,9 +114,10 @@ class YarnLibraryService:
         return records
 
     def list_yarns(self) -> list[YarnRecord]:
-        """List all user-saved yarns followed by built-in presets."""
+        """List all user-saved yarns followed by built-in presets (thickest to thinnest)."""
         user_yarns = self._read_dir(self.user_dir, "user")
         presets = self._read_dir(self.presets_dir, "preset")
+        presets.sort(key=lambda r: (-r.config.thickness.diameter_mm, r.id))
         return [*user_yarns, *presets]
 
     def get_yarn(

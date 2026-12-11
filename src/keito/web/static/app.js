@@ -1966,7 +1966,17 @@ async function loadYarnLibrary(selectId = null) {
   select.innerHTML = "";
 
   const userYarns = state.yarns.filter((y) => y.source === "user");
-  const presetYarns = state.yarns.filter((y) => y.source === "preset");
+  const presetYarns = state.yarns
+    .filter((y) => y.source === "preset")
+    .sort((a, b) => {
+      const ra = Number(
+        a.config?.thickness?.radius_mm ?? (a.config?.thickness?.diameter_mm ?? 0) * 0.5,
+      );
+      const rb = Number(
+        b.config?.thickness?.radius_mm ?? (b.config?.thickness?.diameter_mm ?? 0) * 0.5,
+      );
+      return rb - ra || String(a.id).localeCompare(String(b.id));
+    });
 
   if (userYarns.length > 0) {
     const grp = document.createElement("optgroup");
@@ -1995,7 +2005,11 @@ async function loadYarnLibrary(selectId = null) {
     target = state.yarns.find((y) => `${y.source}:${y.id}` === selectId || y.id === selectId);
   }
   if (!target) {
-    target = state.yarns.find((y) => y.id === "wool_solid_aran") || state.yarns[0] || null;
+    target =
+      state.yarns.find((y) => y.id === "undyed_heather_bulky") ||
+      state.yarns.find((y) => y.id === "wool_solid_aran") ||
+      state.yarns[0] ||
+      null;
   }
   if (target) {
     select.value = `${target.source}:${target.id}`;
@@ -2091,7 +2105,11 @@ async function loadPatches() {
   for (const p of presetPatches) {
     const opt = document.createElement("option");
     opt.value = p.id;
-    opt.textContent = `${p.id} (${p.num_cols}目×${p.num_rows}段${p.has_cables ? "・なわ編み" : ""})`;
+    const label = p.name || p.id;
+    const hasDims = label.includes("目") && label.includes("段");
+    opt.textContent = hasDims
+      ? label
+      : `${label} (${p.num_cols}目×${p.num_rows}段${p.has_cables ? "・なわ編み" : ""})`;
     pGrp.appendChild(opt);
   }
   select.appendChild(pGrp);
@@ -2100,7 +2118,7 @@ async function loadPatches() {
     select.value = prevVal;
   } else {
     const preferred =
-      state.patches.find((p) => p.id === "aran_twin_cables_14x18") ||
+      state.patches.find((p) => p.id === "aran_twin_cables_14x10") ||
       state.patches.find((p) => p.id === "aran_diamond_15x12") ||
       state.patches[0];
     if (preferred) {

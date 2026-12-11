@@ -29,8 +29,9 @@ from keito.topology import TopologyConfig
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SOLID_YARN = REPO_ROOT / "examples" / "yarns" / "wool_solid_aran.yaml"
-CRIMSON_YARN = REPO_ROOT / "examples" / "yarns" / "wool_solid_aran_crimson.yaml"
-MELANGE_YARN = REPO_ROOT / "examples" / "yarns" / "heather_melange_dk.yaml"
+WORSTED_SOLID_YARN = REPO_ROOT / "examples" / "yarns" / "worsted_wool_solid.yaml"
+SHORT_GRADIENT_YARN = REPO_ROOT / "examples" / "yarns" / "short_gradient_worsted.yaml"
+MELANGE_YARN = REPO_ROOT / "examples" / "yarns" / "undyed_heather_bulky.yaml"
 TWEED_YARN = REPO_ROOT / "examples" / "yarns" / "donegal_tweed_slub.yaml"
 SLUB_YARN = REPO_ROOT / "examples" / "yarns" / "handspun_slub_aran.yaml"
 MOHAIR_YARN = REPO_ROOT / "examples" / "yarns" / "brushed_alpaca_mohair_aran.yaml"
@@ -224,8 +225,8 @@ class TestHeadlessBlenderIntegration:
     ) -> None:
         patch = parse_patch_text("p, k, k, p\np, CL(k/k), _, p\np, k, k, p\n", name="mini_batch")
         yarns = [
-            load_yarn_file(SOLID_YARN),
-            load_yarn_file(CRIMSON_YARN),  # identical physics_cache_key -> instant reskin!
+            load_yarn_file(WORSTED_SOLID_YARN),
+            load_yarn_file(SHORT_GRADIENT_YARN),  # identical physics_cache_key -> instant reskin!
             load_yarn_file(TWEED_YARN),  # different diameter & gauge -> separate relaxation!
         ]
         batch_res = run_batch_comparison(
@@ -248,16 +249,16 @@ class TestHeadlessBlenderIntegration:
         assert len(batch_res.entries) == 3
 
         by_id = {e.yarn_id: e for e in batch_res.entries}
-        assert by_id["wool_solid_aran"].reused_physics_cache is False
-        assert by_id["wool_solid_aran_crimson"].reused_physics_cache is True
-        assert by_id["wool_solid_aran_crimson"].relax_seconds == 0.0
+        assert by_id["worsted_wool_solid"].reused_physics_cache is False
+        assert by_id["short_gradient_worsted"].reused_physics_cache is True
+        assert by_id["short_gradient_worsted"].relax_seconds == 0.0
         assert by_id["donegal_tweed_slub"].reused_physics_cache is False
 
         assert batch_res.catalog_html.exists()
         html_text = batch_res.catalog_html.read_text(encoding="utf-8")
-        assert "Natural Merino Aran (Solid)" in html_text
-        assert "Crimson Merino Aran (Solid Reskin)" in html_text
-        assert "Donegal Oatmeal Tweed (Slub)" in html_text
+        assert "[並太] 定番ストレートウール（ブラウン）" in html_text
+        assert "[並太] ショートピッチ段染めウール（3m周期）" in html_text
+        assert "[アラン] ドネガル風ネップツイード（オートミール）" in html_text
         assert html_text.count("Physics Cache Reused") >= 1
         assert ".glb" in html_text
         assert "_front.webp" in html_text

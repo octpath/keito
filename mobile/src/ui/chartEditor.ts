@@ -862,9 +862,15 @@ export function mountChartEditor(
     patchSelect.value = activeRecordId ?? "";
   };
 
+  const DEFAULT_PATCH_ID = "aran_twin_cables_14x10";
+
   const loadRecordById = async (id: string) => {
     if (patches.length === 0) await refreshLibraryList();
-    const rec = patches.find((p) => p.id === id);
+    const rec =
+      patches.find((p) => p.id === id) ??
+      patches.find((p) => p.id === DEFAULT_PATCH_ID) ??
+      patches.find((p) => p.id === "aran_diamond_15x12") ??
+      patches[0];
     if (!rec) return;
     activeRecordId = rec.id;
     activeSource = rec.source;
@@ -966,7 +972,10 @@ export function mountChartEditor(
     await library.deleteUserPatch(activeRecordId);
     activeRecordId = null;
     await refreshLibraryList();
-    const fallback = patches.find((p) => p.id === "aran_diamond_15x12") ?? patches[0];
+    const fallback =
+      patches.find((p) => p.id === DEFAULT_PATCH_ID) ??
+      patches.find((p) => p.id === "aran_diamond_15x12") ??
+      patches[0];
     if (fallback) await loadRecordById(fallback.id);
     showNotice("マイ編み図を削除しました");
   });

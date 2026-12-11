@@ -75,7 +75,8 @@ describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
   const yarns = new Map(loadPresetYarns().map((y) => [y.id, y.config]));
   const patches = new Map(loadPresetPatches().map((p) => [p.id, p.patch]));
   const wool = yarns.get("wool_solid_aran")!;
-  const crimson = yarns.get("wool_solid_aran_crimson")!;
+  const worstedSolid = yarns.get("worsted_wool_solid")!;
+  const shortGrad = yarns.get("short_gradient_worsted")!;
 
   afterEach(async () => {
     await yieldEventLoop();
@@ -234,39 +235,39 @@ describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
 
   it("shares identical physicsCacheKey across color-only yarn changes for 0ms re-skinning", async () => {
     const patch = patches.get("basic_rib_2x2")!;
-    const keyWool = computePhysicsCacheKey(patch, wool, "fast");
-    const keyCrimson = computePhysicsCacheKey(patch, crimson, "fast");
-    expect(keyWool).toBe(keyCrimson);
+    const keySolid = computePhysicsCacheKey(patch, worstedSolid, "fast");
+    const keyGrad = computePhysicsCacheKey(patch, shortGrad, "fast");
+    expect(keySolid).toBe(keyGrad);
 
     // Changing only twist/fuzz/luster also preserves physicsCacheKey
-    const fuzzyWool: YarnConfig = {
-      ...wool,
+    const fuzzyWorsted: YarnConfig = {
+      ...worstedSolid,
       surface: {
-        ...wool.surface,
+        ...worstedSolid.surface,
         fuzz: { density: 0.9, length_mm: 3.5 },
         twist: { plies: 4, direction: "Z", pitch_mm: 9.0, definition: 0.9 },
       },
     };
-    expect(computePhysicsCacheKey(patch, fuzzyWool, "fast")).toBe(keyWool);
+    expect(computePhysicsCacheKey(patch, fuzzyWorsted, "fast")).toBe(keySolid);
 
     // Changing radius or compressibility invalidates physicsCacheKey
-    const thickWool: YarnConfig = {
-      ...wool,
-      thickness: { ...wool.thickness, radius_mm: wool.thickness.radius_mm * 1.15 },
+    const thickWorsted: YarnConfig = {
+      ...worstedSolid,
+      thickness: { ...worstedSolid.thickness, radius_mm: worstedSolid.thickness.radius_mm * 1.15 },
     };
-    expect(computePhysicsCacheKey(patch, thickWool, "fast")).not.toBe(keyWool);
+    expect(computePhysicsCacheKey(patch, thickWorsted, "fast")).not.toBe(keySolid);
 
     // End-to-end SolverManager LRU cache hit verification
     const manager = new SolverManager(8);
-    const prep1 = preparePatchPhysics(patch, wool, "fast", { iterations: 20 });
-    const run1 = await manager.relaxPrepared(prep1, wool, {
+    const prep1 = preparePatchPhysics(patch, worstedSolid, "fast", { iterations: 20 });
+    const run1 = await manager.relaxPrepared(prep1, worstedSolid, {
       preference: "cpu-worker",
       quality: "fast",
     });
     expect(run1.cacheHit).toBe(false);
 
-    const prep2 = preparePatchPhysics(patch, crimson, "fast", { iterations: 20 });
-    const run2 = await manager.relaxPrepared(prep2, crimson, {
+    const prep2 = preparePatchPhysics(patch, shortGrad, "fast", { iterations: 20 });
+    const run2 = await manager.relaxPrepared(prep2, shortGrad, {
       preference: "cpu-worker",
       quality: "fast",
     });

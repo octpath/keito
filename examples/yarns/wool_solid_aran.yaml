@@ -1,7 +1,7 @@
 schema_version: 1
 id: wool_solid_aran
-name: Natural Merino Aran (Solid)
-description: Classic 4-ply worsted-spun merino wool in unbleached ecru.
+name: "[アラン] ナチュラルメリノウール（単色・生成り）"
+description: 生成りの定番4プライ梳毛メリノウール。基準ゲージの確認や模様編みの見本に最適な単色糸。
 
 color:
   pattern: solid
