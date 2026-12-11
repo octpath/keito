@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { parsePatchText, parseYarnYaml } from "../src/core/index.ts";
 import { MemoryDbAdapter } from "../src/storage/db.ts";
-import { KeitoLibraryService } from "../src/storage/library.ts";
+import {
+  CURRENT_DEFAULTS_EPOCH,
+  DEFAULT_PATCH_ID,
+  DEFAULT_YARN_ID,
+  KeitoLibraryService,
+} from "../src/storage/library.ts";
 
 describe("Phase M4 Offline IndexedDB/Memory Storage & YAML/CSV Compatibility", () => {
   it("protects built-in presets and supports full yarn save, duplicate, delete, and YAML round-trip", async () => {
@@ -86,5 +91,30 @@ describe("Phase M4 Offline IndexedDB/Memory Storage & YAML/CSV Compatibility", (
     expect(st.lastPatchId).toBe(imported.id);
     expect(st.quality).toBe("high");
     expect(st.dimCompletedRows).toBe(false);
+  });
+
+  it("migrates legacy saved app state once to the v2 default yarn/patch pair and preserves later user picks", async () => {
+    const lib = new KeitoLibraryService(new MemoryDbAdapter());
+
+    // Simulate an existing user who previously visited under older defaults (no defaultsEpoch)
+    await lib.updateAppState({
+      lastYarnId: "wool_solid_aran",
+      lastPatchId: "seed_swatch_10x10",
+      quality: "standard",
+    });
+
+    const firstBoot = await lib.resolveAndMigrateInitialSelection();
+    expect(firstBoot.migrated).toBe(true);
+    expect(firstBoot.yarnId).toBe(DEFAULT_YARN_ID);
+    expect(firstBoot.patchId).toBe(DEFAULT_PATCH_ID);
+    expect(firstBoot.state.defaultsEpoch).toBe(CURRENT_DEFAULTS_EPOCH);
+    expect(firstBoot.state.quality).toBe("standard");
+
+    // Once migrated, user changes are persisted and NOT overwritten on subsequent launches
+    await lib.updateAppState({ lastYarnId: "donegal_tweed_slub", lastPatchId: "seed_swatch_10x10" });
+    const secondBoot = await lib.resolveAndMigrateInitialSelection();
+    expect(secondBoot.migrated).toBe(false);
+    expect(secondBoot.yarnId).toBe("donegal_tweed_slub");
+    expect(secondBoot.patchId).toBe("seed_swatch_10x10");
   });
 });

@@ -62,6 +62,9 @@ describe("KEITO-Mobile Presets & Domain Models", () => {
 
     const ids = patches.map((p) => p.id);
     expect(ids).toContain("aran_twin_cables_14x10");
+    const twinCables = patches.find((p) => p.id === "aran_twin_cables_14x10")!;
+    expect(twinCables.patch.bottomEdge).toBe("cast_on");
+    expect(twinCables.patch.topEdge).toBe("bind_off");
     expect(ids).toContain("seed_swatch_10x10");
     expect(ids).toContain("twisted_rib_10x10");
     expect(ids).toContain("basic_stockinette");

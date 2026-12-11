@@ -58,6 +58,7 @@ export interface YarnShaderParams {
   readonly nepFrequency: number;
   readonly gradTransition: number;
   readonly roughness: number;
+  readonly specularIntensity: number;
   readonly sheen: number;
   readonly sheenRoughness: number;
   readonly sheenTint: number;
@@ -82,7 +83,8 @@ export function computeYarnShaderParams(yarn: YarnConfig): YarnShaderParams {
   const ridgeExp = clamp(0.55 - 0.14 * soft, 0.38, 0.64);
   const defScale = clamp(1.0 - 0.32 * soft, 0.68, 1.15);
   const effDefinition = clamp(twist.definition * defScale, 0.0, 1.15);
-  const aoStrength = 0.14 + 0.18 * effDefinition;
+  // Gentle valley AO so multi-bounce wool light isn't lost in real-time WebGL
+  const aoStrength = 0.06 + 0.08 * effDefinition;
 
   const zeroCol: [number, number, number] = [0, 0, 0];
   let colorMode: 0 | 1 | 2 | 3 = 0;
@@ -150,11 +152,14 @@ export function computeYarnShaderParams(yarn: YarnConfig): YarnShaderParams {
     gradTransition = clamp(c.transition, 0.0, 1.0);
   }
 
-  const roughness = clamp(yarn.surface.luster.roughness, 0.30, 0.96);
+  // Map luster.roughness into genuine matte textile range (0.85..0.96) & kill plastic specular glare
+  const rawRoughness = clamp(yarn.surface.luster.roughness, 0.0, 1.0);
+  const roughness = clamp(0.84 + 0.12 * rawRoughness, 0.84, 0.96);
+  const specularIntensity = clamp(0.11 - 0.05 * rawRoughness, 0.05, 0.11);
   const sheen = clamp(yarn.surface.luster.sheen, 0.0, 1.0);
-  const sheenRoughness = clamp(0.42 + 0.48 * roughness, 0.32, 0.92);
-  // Subtle lift toward white so light yarns shimmer while dark navy/black never looks chalky
-  const sheenTint = 0.24;
+  const sheenRoughness = clamp(0.70 + 0.24 * roughness, 0.70, 0.94);
+  // Very subtle tint toward warm wool highlight (never chalky on dark yarns or glary on light yarns)
+  const sheenTint = 0.12;
 
   return {
     colorMode,
@@ -177,6 +182,7 @@ export function computeYarnShaderParams(yarn: YarnConfig): YarnShaderParams {
     nepFrequency,
     gradTransition,
     roughness,
+    specularIntensity,
     sheen,
     sheenRoughness,
     sheenTint,
@@ -314,13 +320,17 @@ float keitoHash21(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-// Seamless periodic helical fiber streak noise in [-1, 1]
+// Seamless periodic helical fiber streak noise in [-1, 1] with screen-space high-freq attenuation
 float keitoFiberStreak(float u, float vPitch, float tSign, float plies) {
   float a1 = KEITO_TAU * (plies * 5.0 * u + tSign * plies * 1.0 * vPitch) + 0.41;
   float a2 = KEITO_TAU * (plies * 9.0 * u + tSign * plies * 2.0 * vPitch) + 1.87;
   float a3 = KEITO_TAU * (plies * 15.0 * u - tSign * plies * 3.0 * vPitch) + 3.12;
   float a4 = KEITO_TAU * (plies * 23.0 * u + tSign * plies * 5.0 * vPitch) + 5.03;
-  float s = 0.42 * sin(a1) + 0.28 * sin(a2) + 0.19 * sin(a3) + 0.11 * sin(a4);
+  float f1 = 1.0 - smoothstep(1.6, 4.0, fwidth(a1));
+  float f2 = 1.0 - smoothstep(1.4, 3.6, fwidth(a2));
+  float f3 = 1.0 - smoothstep(1.2, 3.0, fwidth(a3));
+  float f4 = 1.0 - smoothstep(1.0, 2.6, fwidth(a4));
+  float s = 0.42 * f1 * sin(a1) + 0.28 * f2 * sin(a2) + 0.19 * f3 * sin(a3) + 0.11 * f4 * sin(a4);
   return clamp(s, -1.0, 1.0);
 }
 
@@ -443,61 +453,73 @@ if (uColorMode < 0.5) {
   keitoAlbedo = gradBase * clamp(1.0 + uColorVar * keitoFiberStreak + plyGrain, 0.72, 1.28);
 }
 
-// Ply-groove ambient occlusion deepens twist valleys naturally
-float keitoAo = 1.0 - uAoStrength * (1.0 - keitoPlyRidge);
+// Gentle ply-groove ambient occlusion (screen-space filtered to avoid dark banding at distance)
+float keitoPlyFilter = 1.0 - smoothstep(2.0, 4.8, fwidth(keitoPlyPhase));
+float keitoAo = 1.0 - uAoStrength * keitoPlyFilter * (1.0 - keitoPlyRidge);
 diffuseColor.rgb = max(keitoAlbedo * keitoAo, vec3(0.0));
 `;
 
 const NORMAL_FRAGMENT_INJECT = /* glsl */ `
 #include <normal_fragment_maps>
 {
-  // Analytical ply-groove + counter-twisted micro-fiber height gradient in exact Bishop TBN
+  // Analytical ply-groove + counter-twisted micro-fiber height gradient in exact Bishop TBN.
+  // Bounded valley derivative + fwidth() distance anti-aliasing + rational slope clamp eliminate
+  // normal-flip black contour rings and record-groove moire at every zoom level.
   float keitoU2 = vYarnUv.x;
   float keitoVP2 = vYarnUv.y / max(uPitchMm, 1.0);
   float keitoPhi = KEITO_TAU * uPlies * (keitoU2 + uTwistSign * keitoVP2);
-  float keitoB01 = max(0.5 * (1.0 + cos(keitoPhi)), 1e-3);
-  // Derivative d(plyRidge)/d(phi) = -0.5 * ridgeExp * pow(b01, ridgeExp - 1) * sin(phi)
-  float dRidgeDPhi = -0.5 * uRidgeExp * pow(keitoB01, uRidgeExp - 1.0) * sin(keitoPhi);
+  float keitoB01 = 0.5 * (1.0 + cos(keitoPhi));
+  // Smooth bounded derivative (adding 0.10 cushion prevents singularity at ply valleys!)
+  float dRidgeDPhi = -0.5 * uRidgeExp * pow(keitoB01 + 0.10, uRidgeExp - 1.0) * sin(keitoPhi);
   float dPhiDu = KEITO_TAU * uPlies;
   float dPhiDs = KEITO_TAU * uPlies * uTwistSign / max(uPitchMm, 1.0);
 
-  // Micro-fiber counter-twisted striations
+  // Screen-space Nyquist attenuation: crisp close-up, silky matte when zoomed out
+  float plyAa = 1.0 - smoothstep(1.6, 4.0, fwidth(keitoPhi));
+
+  // Micro-fiber counter-twisted striations (attenuated quickly as camera pulls back)
   float fibU = max(14.0, uPlies * 7.0);
   float fibV = max(3.5, uPlies * 1.8);
   float fibPhi = KEITO_TAU * (fibU * keitoU2 - uTwistSign * fibV * keitoVP2);
-  float dFibCos = cos(fibPhi);
-  float dFibDu = 0.14 * dFibCos * KEITO_TAU * fibU;
-  float dFibDs = -0.14 * dFibCos * KEITO_TAU * uTwistSign * fibV / max(uPitchMm, 1.0);
+  float fibAa = 1.0 - smoothstep(0.9, 2.4, fwidth(fibPhi));
+  float dFibCos = cos(fibPhi) * fibAa;
+  float dFibDu = 0.10 * dFibCos * KEITO_TAU * fibU;
+  float dFibDs = -0.10 * dFibCos * KEITO_TAU * uTwistSign * fibV / max(uPitchMm, 1.0);
 
   // Convert circumferential derivative d/du to physical surface arc derivative d/d(r*theta)
   float invCircMm = 1.0 / max(KEITO_TAU * max(vYarnRadius, 0.4), 2.0);
-  float dhDuPhys = (0.82 * dRidgeDPhi * dPhiDu + 0.18 * dFibDu) * invCircMm;
-  float dhDsPhys = (0.82 * dRidgeDPhi * dPhiDs + 0.18 * dFibDs);
+  float dhDuPhys = (0.84 * plyAa * dRidgeDPhi * dPhiDu + 0.16 * dFibDu) * invCircMm;
+  float dhDsPhys = (0.84 * plyAa * dRidgeDPhi * dPhiDs + 0.16 * dFibDs);
 
-  // Scale normal relief smoothly with effective twist definition (compressibility-softened)
-  float bumpAmp = (0.16 + 0.46 * uEffDef) * max(vYarnRadius, 0.5) * 0.42;
+  // Gentle wool bump amplitude scaled by compressibility-softened twist definition
+  float bumpAmp = (0.12 + 0.30 * uEffDef) * max(vYarnRadius, 0.5) * 0.34;
+  vec2 rawSlope = vec2(dhDuPhys, dhDsPhys) * bumpAmp;
+  float slopeLen = length(rawSlope);
+  // Smooth rational slope clamp to maxSlope = 0.42 (~23 deg max tilt -> never flips normal)
+  float maxSlope = 0.42;
+  float clampedLen = slopeLen / (1.0 + slopeLen / maxSlope);
+  vec2 safeSlope = slopeLen > 1e-5 ? rawSlope * (clampedLen / slopeLen) : vec2(0.0);
 
   vec3 tS = normalize(vYarnTangentView - normal * dot(vYarnTangentView, normal));
   vec3 tU = normalize(cross(normal, tS));
-  normal = normalize(normal - (tU * dhDuPhys + tS * dhDsPhys) * bumpAmp);
+  normal = normalize(normal - tU * safeSlope.x - tS * safeSlope.y);
 }
 `;
 
 const LIGHTS_PHYSICAL_INJECT = /* glsl */ `
 #include <lights_physical_fragment>
 #ifdef USE_SHEEN
-  // Local yarn-color-tinted sheen prevents chalky white-out on dark navy / black / crimson yarns.
-  // Anisotropic fiber highlight boost aligns softly along the yarn tangent direction.
+  // Matte wool velvet grazing sheen tinted by local yarn color (zero chalky white-out or plastic shine).
   vec3 keitoViewDir = normalize( vViewPosition );
   vec3 keitoTangV = normalize( vYarnTangentView );
-  float keitoAnisoRim = 0.82 + 0.30 * (1.0 - abs(dot(keitoViewDir, keitoTangV)));
-  material.sheenColor = mix(diffuseColor.rgb, vec3(1.0), uSheenTint) * (0.50 + 0.50 * uSheenStrength) * keitoAnisoRim;
+  float keitoAnisoRim = 0.86 + 0.22 * (1.0 - abs(dot(keitoViewDir, keitoTangV)));
+  material.sheenColor = mix(diffuseColor.rgb, vec3(0.82, 0.80, 0.78), uSheenTint) * (0.28 + 0.34 * uSheenStrength) * keitoAnisoRim;
 #endif
 `;
 
 /**
  * Create a `MeshPhysicalMaterial` with real-scale procedural yarn ply grooves,
- * 4-mode pixel color evaluation, and dark-safe wool sheen.
+ * 4-mode pixel color evaluation, and matte Cycles-matched wool PBR response.
  */
 export function createProceduralYarnMaterial(yarn: YarnConfig): ProceduralYarnMaterial {
   const params = computeYarnShaderParams(yarn);
@@ -508,9 +530,11 @@ export function createProceduralYarnMaterial(yarn: YarnConfig): ProceduralYarnMa
     vertexColors: true,
     roughness: params.roughness,
     metalness: 0.0,
-    sheen: Math.max(0.08, 0.20 + 0.80 * params.sheen),
+    ior: 1.22,
+    specularIntensity: params.specularIntensity,
+    sheen: clamp(0.08 + 0.34 * params.sheen, 0.08, 0.42),
     sheenRoughness: params.sheenRoughness,
-    sheenColor: new THREE.Color(1, 1, 1),
+    sheenColor: new THREE.Color(0.85, 0.83, 0.80),
   }) as ProceduralYarnMaterial;
 
   Object.defineProperty(mat, "yarnUniforms", {
@@ -518,7 +542,7 @@ export function createProceduralYarnMaterial(yarn: YarnConfig): ProceduralYarnMa
     enumerable: true,
   });
 
-  mat.customProgramCacheKey = () => "keito-procedural-yarn-v1";
+  mat.customProgramCacheKey = () => "keito-procedural-yarn-v2";
 
   mat.onBeforeCompile = (shader) => {
     for (const [k, v] of Object.entries(uniforms)) {
@@ -540,7 +564,8 @@ export function createProceduralYarnMaterial(yarn: YarnConfig): ProceduralYarnMa
     const nextP = computeYarnShaderParams(nextYarn);
     syncUniformMap(uniforms, nextP);
     mat.roughness = nextP.roughness;
-    mat.sheen = Math.max(0.08, 0.20 + 0.80 * nextP.sheen);
+    mat.specularIntensity = nextP.specularIntensity;
+    mat.sheen = clamp(0.08 + 0.34 * nextP.sheen, 0.08, 0.42);
     mat.sheenRoughness = nextP.sheenRoughness;
   };
 

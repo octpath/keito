@@ -450,9 +450,13 @@ async function bootstrap(): Promise<void> {
   for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-split-tab]")) {
     btn.addEventListener("click", () => {
       const tab = btn.dataset.splitTab as "chart" | "yarn";
+      if (!tab) return;
       workspaceRoot.dataset.activeSplitTab = tab;
       for (const b of document.querySelectorAll<HTMLButtonElement>("[data-split-tab]")) {
         b.classList.toggle("is-active", b.dataset.splitTab === tab);
+      }
+      if (!isSplitDesktop()) {
+        setMobileTab(tab);
       }
     });
   }
@@ -564,10 +568,8 @@ async function bootstrap(): Promise<void> {
   await yarnEditor.refreshLibraryList();
   await chartEditor.refreshLibraryList();
 
-  const DEFAULT_YARN_ID = "undyed_heather_bulky";
-  const DEFAULT_PATCH_ID = "aran_twin_cables_14x10";
-  const initYarnId = savedState.lastYarnId ?? DEFAULT_YARN_ID;
-  const initPatchId = savedState.lastPatchId ?? DEFAULT_PATCH_ID;
+  const { yarnId: initYarnId, patchId: initPatchId } =
+    await library.resolveAndMigrateInitialSelection();
   await yarnEditor.loadRecordById(initYarnId);
   await chartEditor.loadRecordById(initPatchId);
 }

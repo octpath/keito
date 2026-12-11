@@ -1,4 +1,7 @@
 # name: アラン・ツインケーブル模様 (14目×10段)
+# knitting_mode: flat
+# bottom_edge: cast_on
+# top_edge: bind_off
 # Bottom line = Row 1, all symbols viewed from Right Side (RS).
 # Symmetric 10-row twin 2x2 rope cables (crossings on Row 3 and Row 8, 2 rest rows top & bottom).
 p, p, k,         k, k, k, p, p, k,         k, k, k, p, p

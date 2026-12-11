@@ -389,10 +389,13 @@ export function buildYarnMesh(
     );
     bobbleMat = new THREE.MeshPhysicalMaterial({
       color: firstCol,
-      roughness: Math.max(0.45, yarn.surface.luster.roughness),
-      sheen: Math.max(0.08, 0.2 + 0.8 * yarn.surface.luster.sheen),
-      sheenRoughness: 0.72,
-      sheenColor: firstCol.clone().lerp(new THREE.Color(1, 1, 1), 0.24),
+      roughness: Math.min(0.96, Math.max(0.84, 0.84 + 0.12 * yarn.surface.luster.roughness)),
+      metalness: 0.0,
+      ior: 1.22,
+      specularIntensity: 0.08,
+      sheen: Math.min(0.42, Math.max(0.08, 0.08 + 0.34 * yarn.surface.luster.sheen)),
+      sheenRoughness: 0.88,
+      sheenColor: firstCol.clone().lerp(new THREE.Color(0.82, 0.80, 0.78), 0.12),
     });
     extraMats.push(bobbleMat);
 
@@ -496,8 +499,8 @@ export function buildYarnMesh(
           THREE.LinearSRGBColorSpace,
         );
         bobbleMat.color.copy(c0);
-        bobbleMat.sheenColor.copy(c0).lerp(new THREE.Color(1, 1, 1), 0.24);
-        bobbleMat.roughness = Math.max(0.45, nextYarn.surface.luster.roughness);
+        bobbleMat.sheenColor.copy(c0).lerp(new THREE.Color(0.82, 0.80, 0.78), 0.12);
+        bobbleMat.roughness = Math.min(0.96, Math.max(0.84, 0.84 + 0.12 * nextYarn.surface.luster.roughness));
       }
     },
     dispose() {

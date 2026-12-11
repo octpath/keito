@@ -9,6 +9,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { KnittingMode } from "../core/models/patch.ts";
 import type { YarnConfig } from "../core/models/yarn.ts";
 import type { BuiltFuzzFibers } from "./fuzzFibers.ts";
@@ -23,7 +24,33 @@ export interface SnapshotOptions {
   readonly scale?: number;
 }
 
-const STUDIO_BG_HEX = 0x161a23;
+/** Medium neutral studio grey matching desktop Cycles backdrop (#62656A-#6E7176). */
+export const STUDIO_BG_HEX = 0x686b70;
+
+function createSoftContactShadowTexture(size = 128): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const ny = (y / (size - 1)) * 2.0 - 1.0;
+    for (let x = 0; x < size; x++) {
+      const nx = (x / (size - 1)) * 2.0 - 1.0;
+      // Soft rounded-rectangle / oval shadow footprint matching swatch & tube silhouettes
+      const rSq = nx * nx + ny * ny;
+      const dist = Math.sqrt(rSq);
+      const t = Math.max(0.0, Math.min(1.0, 1.0 - dist));
+      const falloff = t * t * (3.0 - 2.0 * t);
+      const alpha = Math.round(falloff * falloff * 0.36 * 255);
+      const idx = (y * size + x) * 4;
+      data[idx] = 28;
+      data[idx + 1] = 30;
+      data[idx + 2] = 34;
+      data[idx + 3] = alpha;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 export class YarnStage {
   private readonly container: HTMLElement;
@@ -34,6 +61,11 @@ export class YarnStage {
   private readonly keyLight: THREE.DirectionalLight;
   private readonly fillLight: THREE.DirectionalLight;
   private readonly rimLight: THREE.DirectionalLight;
+  private readonly envRenderTarget: THREE.WebGLRenderTarget;
+  private readonly shadowMesh: THREE.Mesh;
+  private readonly shadowTex: THREE.DataTexture;
+  private readonly shadowGeo: THREE.PlaneGeometry;
+  private readonly shadowMat: THREE.MeshBasicMaterial;
   private readonly haloPipeline: HaloRenderPipeline;
   private readonly resizeObserver: ResizeObserver;
 
@@ -73,9 +105,19 @@ export class YarnStage {
     this.renderer.setClearColor(STUDIO_BG_HEX, 1.0);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    // Khronos PBR Neutral preserves natural bright oatmeal & warm wool hues without ACES shadow crush
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     container.appendChild(this.renderer.domElement);
+
+    // Soft dome IBL simulates Cycles multi-bounce wool illumination inside stitch valleys
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const roomEnv = new RoomEnvironment();
+    this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
+    this.scene.environmentIntensity = 0.45;
+    roomEnv.dispose();
+    pmrem.dispose();
 
     this.haloPipeline = new HaloRenderPipeline();
     this.haloPipeline.setSize(w, h);
@@ -90,14 +132,29 @@ export class YarnStage {
       this.animActive = false;
     });
 
-    // Studio 3-point lighting that tracks camera orientation so Back & Top never go dark
-    const hemi = new THREE.HemisphereLight(0xf8f4ec, 0x333c4d, 0.78);
+    // Soft wrap studio dome + balanced camera-tracked 3-point lighting
+    const hemi = new THREE.HemisphereLight(0xfcfaf7, 0xb8bcc4, 0.96);
     this.scene.add(hemi);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff9f0, 1.72);
-    this.fillLight = new THREE.DirectionalLight(0xd4e4ff, 0.68);
-    this.rimLight = new THREE.DirectionalLight(0xffeccf, 0.76);
+    this.keyLight = new THREE.DirectionalLight(0xfffbf4, 1.16);
+    this.fillLight = new THREE.DirectionalLight(0xe8effa, 0.56);
+    this.rimLight = new THREE.DirectionalLight(0xfff5e6, 0.34);
     this.scene.add(this.keyLight, this.fillLight, this.rimLight);
+
+    // Subtle soft contact drop-shadow plane grounding the knit piece against the studio backdrop
+    this.shadowTex = createSoftContactShadowTexture(128);
+    this.shadowGeo = new THREE.PlaneGeometry(1, 1);
+    this.shadowMat = new THREE.MeshBasicMaterial({
+      map: this.shadowTex,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.shadowMesh = new THREE.Mesh(this.shadowGeo, this.shadowMat);
+    this.shadowMesh.name = "KEITO_ContactShadow";
+    this.shadowMesh.renderOrder = -1;
+    this.shadowMesh.visible = false;
+    this.scene.add(this.shadowMesh);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
@@ -124,6 +181,7 @@ export class YarnStage {
     if (options.fuzz) {
       this.setFuzzFibers(options.fuzz);
     }
+    this.updateContactShadowPlacement();
 
     this.controls.minDistance = Math.max(8, built.boundingRadius * 0.42);
     this.controls.maxDistance = Math.max(220, built.boundingRadius * 7.0);
@@ -298,8 +356,34 @@ export class YarnStage {
       .addScaledVector(trueUp, 0.78 * dist);
   }
 
+  private updateContactShadowPlacement(): void {
+    if (!this.currentScene) {
+      this.shadowMesh.visible = false;
+      return;
+    }
+    const { size } = this.currentScene;
+    this.shadowMesh.visible = true;
+    if (this.currentMode === "circular") {
+      // Soft floor shadow directly underneath circular tube / hat base
+      const span = Math.max(size.x, size.z, 20) * 1.42;
+      this.shadowMesh.scale.set(span, span, 1);
+      this.shadowMesh.rotation.set(-Math.PI * 0.5, 0, 0);
+      this.shadowMesh.position.set(0, -0.5 * size.y - 2.2, 0);
+    } else {
+      // Soft backing drop-shadow behind flat swatch relative to the camera side
+      const zSign = this.camera.position.z >= 0 ? -1 : 1;
+      const offsetZ = zSign * (0.5 * size.z + 3.2);
+      this.shadowMesh.scale.set(Math.max(size.x, 16) * 1.28, Math.max(size.y, 16) * 1.28, 1);
+      this.shadowMesh.rotation.set(0, 0, 0);
+      this.shadowMesh.position.set(0, -1.2, offsetZ);
+    }
+  }
+
   private renderFrame(): void {
     this.syncLightsToCamera();
+    if (this.currentScene && this.currentMode === "flat") {
+      this.updateContactShadowPlacement();
+    }
     if (this.haloPipeline.isActive) {
       this.renderer.setRenderTarget(null);
       this.renderer.autoClear = true;
@@ -352,6 +436,10 @@ export class YarnStage {
     this.controls.dispose();
     this.clearFuzz();
     this.haloPipeline.dispose();
+    this.envRenderTarget.dispose();
+    this.shadowGeo.dispose();
+    this.shadowMat.dispose();
+    this.shadowTex.dispose();
     if (this.currentScene) {
       this.scene.remove(this.currentScene.group);
       this.currentScene.dispose();

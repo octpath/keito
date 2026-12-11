@@ -43,12 +43,43 @@ export interface LibraryPatchRecord {
   readonly updatedAt: number;
 }
 
+export const CURRENT_DEFAULTS_EPOCH = 2;
+export const DEFAULT_YARN_ID = "undyed_heather_bulky";
+export const DEFAULT_PATCH_ID = "aran_twin_cables_14x10";
+
 export interface PersistedAppState {
   readonly lastYarnId?: string;
   readonly lastPatchId?: string;
+  readonly defaultsEpoch?: number;
   readonly quality?: "fast" | "standard" | "high";
   readonly backendPref?: "auto" | "webgpu" | "cpu-worker";
   readonly dimCompletedRows?: boolean;
+}
+
+/**
+ * Resolve initial yarn/patch selection, migrating stale pre-v2 saved defaults once
+ * to the current hero pair (`undyed_heather_bulky` × `aran_twin_cables_14x10`).
+ */
+export function resolveInitialSelection(savedState: PersistedAppState): {
+  yarnId: string;
+  patchId: string;
+  migrated: boolean;
+} {
+  const needsMigration =
+    typeof savedState.defaultsEpoch !== "number" ||
+    savedState.defaultsEpoch < CURRENT_DEFAULTS_EPOCH;
+  if (needsMigration) {
+    return {
+      yarnId: DEFAULT_YARN_ID,
+      patchId: DEFAULT_PATCH_ID,
+      migrated: true,
+    };
+  }
+  return {
+    yarnId: savedState.lastYarnId || DEFAULT_YARN_ID,
+    patchId: savedState.lastPatchId || DEFAULT_PATCH_ID,
+    migrated: false,
+  };
 }
 
 /**
@@ -328,6 +359,25 @@ export class KeitoLibraryService {
     const next: PersistedAppState = { ...cur, ...patch };
     await this.db.put<StoredKvRow>("kv", { key: "appState", value: next });
     return next;
+  }
+
+  async resolveAndMigrateInitialSelection(): Promise<{
+    yarnId: string;
+    patchId: string;
+    migrated: boolean;
+    state: PersistedAppState;
+  }> {
+    const cur = await this.getAppState();
+    const resolved = resolveInitialSelection(cur);
+    if (resolved.migrated) {
+      const next = await this.updateAppState({
+        lastYarnId: resolved.yarnId,
+        lastPatchId: resolved.patchId,
+        defaultsEpoch: CURRENT_DEFAULTS_EPOCH,
+      });
+      return { ...resolved, state: next };
+    }
+    return { ...resolved, state: cur };
   }
 }
 

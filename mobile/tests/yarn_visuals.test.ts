@@ -69,9 +69,10 @@ describe("Phase M3 Procedural Yarn Visuals, 2-Layer Halo, Tangent Fuzz & Strand 
       expect(Math.abs(p.twistSign)).toBe(1);
       expect(Number.isFinite(p.effDefinition)).toBe(true);
       expect(Number.isFinite(p.ridgeExp)).toBe(true);
-      expect(p.roughness).toBeGreaterThanOrEqual(0.3);
+      expect(p.roughness).toBeGreaterThanOrEqual(0.84);
       expect(p.roughness).toBeLessThanOrEqual(0.96);
-      expect(p.sheenTint).toBeLessThanOrEqual(0.35); // prevents dark-yarn chalky white-out
+      expect(p.specularIntensity).toBeLessThanOrEqual(0.12); // matte wool: no plastic glare
+      expect(p.sheenTint).toBeLessThanOrEqual(0.20); // prevents dark-yarn chalky white-out
     }
 
     // Crisp cotton has sharper twist definition & steeper ridge profile than lofty mohair

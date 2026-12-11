@@ -583,8 +583,12 @@ def _build_yarn_material(
     yarn_dict: dict[str, Any],
     albedo_path: str,
     normal_path: str,
+    *,
+    for_glb: bool = False,
 ) -> bpy.types.Material:
-    mat = bpy.data.materials.new(name="KEITO_Yarn_Material")
+    mat = bpy.data.materials.new(
+        name="KEITO_Yarn_Material_GLB" if for_glb else "KEITO_Yarn_Material"
+    )
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
@@ -620,13 +624,29 @@ def _build_yarn_material(
     roughness = float(luster.get("roughness", 0.75))
     sheen = float(luster.get("sheen", 0.6))
     twist_def = float(twist.get("definition", 0.6))
-    normal_map.inputs["Strength"].default_value = 0.65 + 0.55 * twist_def
 
-    bsdf.inputs["Roughness"].default_value = roughness
-    if "Sheen Weight" in bsdf.inputs:
-        bsdf.inputs["Sheen Weight"].default_value = sheen
-    if "Sheen Roughness" in bsdf.inputs:
-        bsdf.inputs["Sheen Roughness"].default_value = min(1.0, 0.38 + 0.42 * roughness)
+    if for_glb:
+        # Matte textile glTF 2.0 calibration for real-time viewers (<model-viewer> / WebGL):
+        # high roughness, zero metallic, suppressed dielectric specular, and gentle normal relief.
+        glb_roughness = max(0.88, min(0.97, 0.84 + 0.14 * roughness))
+        normal_map.inputs["Strength"].default_value = 0.40 + 0.28 * min(1.0, max(0.0, twist_def))
+        bsdf.inputs["Metallic"].default_value = 0.0
+        bsdf.inputs["Roughness"].default_value = glb_roughness
+        if "Specular IOR Level" in bsdf.inputs:
+            bsdf.inputs["Specular IOR Level"].default_value = 0.10
+        if "Sheen Weight" in bsdf.inputs:
+            bsdf.inputs["Sheen Weight"].default_value = min(0.42, sheen * 0.60)
+        if "Sheen Roughness" in bsdf.inputs:
+            bsdf.inputs["Sheen Roughness"].default_value = max(
+                0.76, min(0.96, 0.70 + 0.24 * glb_roughness)
+            )
+    else:
+        normal_map.inputs["Strength"].default_value = 0.65 + 0.55 * twist_def
+        bsdf.inputs["Roughness"].default_value = roughness
+        if "Sheen Weight" in bsdf.inputs:
+            bsdf.inputs["Sheen Weight"].default_value = sheen
+        if "Sheen Roughness" in bsdf.inputs:
+            bsdf.inputs["Sheen Roughness"].default_value = min(1.0, 0.38 + 0.42 * roughness)
     is_gradient = yarn_dict.get("color", {}).get("pattern") == "gradient"
     if "Sheen Tint" in bsdf.inputs and not is_gradient:
         tr, tg, tb = _yarn_tint_linear(yarn_dict)
@@ -1765,7 +1785,16 @@ def run_from_manifest(manifest_path: Path) -> None:
             vis_arc_mm=vis_arc_mm,
             yarn_dict=yarn_dict,
         )
-        glb_obj.data.materials.append(yarn_mat)
+        glb_mat = _build_yarn_material(
+            yarn_dict,
+            manifest["albedo_png"],
+            manifest["normal_png"],
+            for_glb=True,
+        )
+        glb_obj.data.materials.append(glb_mat)
+        for bobj in bobble_objs:
+            if bobj.data.materials:
+                bobj.data.materials[0] = glb_mat
 
         glb_sec = _export_glb([glb_obj, *bobble_objs], output_glb)
         result_report["glb_seconds"] = glb_sec
@@ -1773,8 +1802,12 @@ def run_from_manifest(manifest_path: Path) -> None:
         result_report["glb_polys"] = len(glb_obj.data.polygons)
         result_report["glb_bytes"] = Path(output_glb).stat().st_size
 
-        # Remove low-poly GLB mesh before building high-res Cycles mesh.
+        # Restore Cycles yarn material on bobbles and remove temporary GLB mesh/material.
+        for bobj in bobble_objs:
+            if bobj.data.materials:
+                bobj.data.materials[0] = yarn_mat
         bpy.data.objects.remove(glb_obj, do_unlink=True)
+        bpy.data.materials.remove(glb_mat, do_unlink=True)
 
     # 2. High-detail Cycles .webp renders (full continuous yarn + hair fuzz + studio lighting).
     output_front = manifest.get("output_front_webp")

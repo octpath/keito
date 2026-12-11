@@ -95,7 +95,8 @@ body {
   text-overflow: ellipsis;
 }
 
-.desktop-editor-tabs {
+.desktop-editor-tabs,
+.desktop-editor-tabs.seg-row {
   display: none;
   width: 240px;
 }
@@ -129,6 +130,10 @@ body {
 
 /* Mobile (< 960px) active-tab visibility */
 @media (max-width: 959px) {
+  .desktop-editor-tabs,
+  .desktop-editor-tabs.seg-row {
+    display: none !important;
+  }
   .workspace-root[data-active-mobile-tab="viewer"] .editor-column {
     display: none;
   }
@@ -144,7 +149,8 @@ body {
 
 /* iPad Landscape / Desktop (>= 960px) 2-pane split layout */
 @media (min-width: 960px) {
-  .desktop-editor-tabs {
+  .desktop-editor-tabs,
+  .desktop-editor-tabs.seg-row {
     display: grid;
   }
   .bottom-nav {
@@ -902,7 +908,7 @@ body {
   min-width: 0;
   min-height: 0;
   position: relative;
-  background: radial-gradient(circle at 50% 40%, #232938 0%, #131720 100%);
+  background: radial-gradient(circle at 50% 42%, #70747a 0%, #616469 100%);
 }
 
 .stage-canvas-host {

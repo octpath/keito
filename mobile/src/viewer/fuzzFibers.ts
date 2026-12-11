@@ -272,14 +272,14 @@ export function sampleFuzzFiberInstances(
 
     // Natural fiber length variation around fuzz.length_mm
     lengths[k] = fuzzLen * (0.58 + 0.72 * rng());
-    // Delicate ultra-fine fiber width (scales gently so visible at phone/tablet resolution without looking like wire)
-    widths[k] = clamp(0.032 + 0.022 * fuzzDens + 0.015 * rng(), 0.028, 0.075);
+    // Ultra-fine gossamer fiber width (delicate wool hairs, never spiky ribbons)
+    widths[k] = clamp(0.016 + 0.014 * fuzzDens + 0.008 * rng(), 0.014, 0.042);
 
-    // Inherit exact arc-length linear RGB color (solid / melange / tweed / Oklab gradient)
-    const liftTone = 0.18 + 0.14 * fuzzDens;
-    colors[k * 3] = centerlineColors[p3] * (1.0 - liftTone) + liftTone * 0.94;
-    colors[k * 3 + 1] = centerlineColors[p3 + 1] * (1.0 - liftTone) + liftTone * 0.93;
-    colors[k * 3 + 2] = centerlineColors[p3 + 2] * (1.0 - liftTone) + liftTone * 0.91;
+    // Inherit exact arc-length linear RGB color with minimal neutral lift so fibers blend naturally
+    const liftTone = 0.04 + 0.06 * fuzzDens;
+    colors[k * 3] = centerlineColors[p3] * (1.0 - liftTone) + liftTone * 0.78;
+    colors[k * 3 + 1] = centerlineColors[p3 + 1] * (1.0 - liftTone) + liftTone * 0.76;
+    colors[k * 3 + 2] = centerlineColors[p3 + 2] * (1.0 - liftTone) + liftTone * 0.73;
   }
 
   return {
@@ -347,13 +347,14 @@ void main() {
   float alpha = uOpacity * rootFade * tipFade;
   if (alpha < 0.01) discard;
 
-  // Soft Kajiya-Kay-inspired cylindrical fiber sheen
+  // Soft matte cylindrical wool fiber shading (never white-hot spikes)
   vec3 lightDir = normalize(vec3(0.45, 0.55, 0.70));
   float tDotL = dot(normalize(vViewTangent), lightDir);
   float sinTL = sqrt(max(0.0, 1.0 - tDotL * tDotL));
-  float lit = 0.52 + 0.58 * sinTL;
+  float lit = 0.64 + 0.28 * sinTL;
+  vec3 mapped = (vColor * lit) / (1.0 + 0.14 * vColor * lit);
 
-  vec3 col = pow(clamp(vColor * lit, 0.0, 1.0), vec3(1.0 / 2.2));
+  vec3 col = pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -422,7 +423,7 @@ export function buildFuzzFibersMesh(
     vertexShader: FUZZ_VERT,
     fragmentShader: FUZZ_FRAG,
     uniforms: {
-      uOpacity: { value: clamp(0.18 + 0.34 * dNorm, 0.14, 0.54) },
+      uOpacity: { value: clamp(0.07 + 0.15 * dNorm, 0.06, 0.24) },
     },
     side: THREE.DoubleSide,
     transparent: true,
@@ -464,16 +465,16 @@ export function buildFuzzFibersMesh(
       const twistPitch = Math.max(2.0, nextYarn.surface.twist.pitch_mm);
       const cCols = evaluateYarnVertexLinearRgb(visArc, nextYarn.color, twistPitch);
       const nextD = clamp((nextYarn.surface.fuzz.density - 0.04) / 0.96, 0.0, 1.0);
-      const liftTone = 0.18 + 0.14 * clamp(nextYarn.surface.fuzz.density, 0.04, 1.0);
+      const liftTone = 0.04 + 0.06 * clamp(nextYarn.surface.fuzz.density, 0.04, 1.0);
       const dst = colAttr.array as Float32Array;
       for (let k = 0; k < sampled.count; k++) {
         const p3 = sampled.sourceVertexIndices[k] * 3;
-        dst[k * 3] = cCols[p3] * (1.0 - liftTone) + liftTone * 0.94;
-        dst[k * 3 + 1] = cCols[p3 + 1] * (1.0 - liftTone) + liftTone * 0.93;
-        dst[k * 3 + 2] = cCols[p3 + 2] * (1.0 - liftTone) + liftTone * 0.91;
+        dst[k * 3] = cCols[p3] * (1.0 - liftTone) + liftTone * 0.78;
+        dst[k * 3 + 1] = cCols[p3 + 1] * (1.0 - liftTone) + liftTone * 0.76;
+        dst[k * 3 + 2] = cCols[p3 + 2] * (1.0 - liftTone) + liftTone * 0.73;
       }
       colAttr.needsUpdate = true;
-      mat.uniforms.uOpacity.value = clamp(0.18 + 0.34 * nextD, 0.14, 0.54);
+      mat.uniforms.uOpacity.value = clamp(0.07 + 0.15 * nextD, 0.06, 0.24);
     },
     dispose() {
       geo.dispose();

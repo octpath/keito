@@ -46,12 +46,12 @@ export function computeHaloParams(yarn: YarnConfig): HaloParams {
   const dNorm = clamp((fuzz.density - 0.04) / 0.96, 0.0, 1.0);
   const lenFactor = clamp(fuzz.length_mm / 3.5, 0.12, 1.5);
 
-  // Subtle soft aura on standard wool (density ~0.12); lush mohair cloud on brushed alpaca (0.75+)
-  const inflateMm = clamp(fuzz.length_mm * (0.28 + 0.34 * dNorm), 0.12, 2.4);
-  const opacity = clamp(0.14 + 0.56 * Math.pow(dNorm, 0.78) * Math.min(1.15, 0.55 + 0.55 * lenFactor), 0.10, 0.74);
-  const blurRadiusPx = clamp(2.0 + 5.5 * Math.pow(dNorm, 0.7) * Math.min(1.4, lenFactor), 1.8, 9.5);
-  // Gentle lift matching translucent backlit fiber haze in Cycles
-  const colorLift = 0.24 + 0.12 * dNorm;
+  // Subtle wool air layer on standard wool; soft diffused mohair haze on brushed alpaca (zero neon white glow)
+  const inflateMm = clamp(fuzz.length_mm * (0.20 + 0.24 * dNorm), 0.10, 1.55);
+  const opacity = clamp(0.08 + 0.30 * Math.pow(dNorm, 0.85) * Math.min(1.10, 0.55 + 0.50 * lenFactor), 0.06, 0.40);
+  const blurRadiusPx = clamp(2.2 + 5.0 * Math.pow(dNorm, 0.7) * Math.min(1.35, lenFactor), 2.0, 8.8);
+  // Subtle lift toward neutral wool tone (keeps oatmeal/brown/navy halo faithful to yarn hue)
+  const colorLift = 0.06 + 0.08 * dNorm;
 
   return {
     active: true,
@@ -90,11 +90,11 @@ void main() {
   vec3 n = normalize(vViewNormal);
   vec3 v = normalize(vViewPos);
   float ndotv = abs(dot(n, v));
-  // Soft silhouette falloff: fluffy translucent glow at outer perimeter & stitch gaps
-  float softEdge = smoothstep(0.02, 0.65, ndotv);
-  float alpha = clamp(uBaseAlpha * (0.45 + 0.55 * softEdge), 0.0, 1.0);
-  // Lift linear RGB gently toward warm fiber haze while preserving dark yarn hue
-  vec3 lifted = mix(vHaloColor, vec3(0.95, 0.93, 0.90), uColorLift);
+  // Soft silhouette falloff: natural wool haze at outer perimeter & stitch gaps
+  float softEdge = smoothstep(0.05, 0.72, ndotv);
+  float alpha = clamp(uBaseAlpha * (0.35 + 0.65 * softEdge), 0.0, 1.0);
+  // Keep linear RGB faithful to the yarn's true wool color with minimal neutral softening
+  vec3 lifted = mix(vHaloColor, vec3(0.76, 0.74, 0.72), uColorLift);
   // Output premultiplied alpha so Gaussian blur never bleeds dark background edges
   gl_FragColor = vec4(lifted * alpha, alpha);
 }
@@ -134,10 +134,16 @@ uniform float uOpacity;
 varying vec2 vUv;
 
 void main() {
-  vec4 h = texture2D(tHalo, vUv) * uOpacity;
-  // Convert linear premultiplied halo lightly toward display sRGB-compatible glow
-  vec3 rgb = pow(max(h.rgb, vec3(0.0)), vec3(1.0 / 2.2));
-  gl_FragColor = vec4(rgb, clamp(h.a, 0.0, 0.88));
+  vec4 raw = texture2D(tHalo, vUv);
+  float a = clamp(raw.a * uOpacity, 0.0, 0.62);
+  if (a < 0.002) discard;
+  // Properly un-premultiply linear RGB BEFORE sRGB gamma encoding, then re-premultiply!
+  // (Applying gamma directly to premultiplied RGB boosted low-alpha fringes into a white glow.)
+  vec3 linRgb = clamp(raw.rgb / max(raw.a, 1e-4), 0.0, 1.0);
+  // Match NeutralToneMapping response softly so halo blends seamlessly into studio grey
+  vec3 mapped = linRgb / (1.0 + 0.14 * linRgb);
+  vec3 srgb = pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
+  gl_FragColor = vec4(srgb * a, a);
 }
 `;
 
