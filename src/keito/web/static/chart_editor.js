@@ -3046,18 +3046,25 @@ export function createChartEditor({ apiJson, escapeHtml, getYarns, onPatchesMuta
     $("chartSwatchPlaceholder").hidden = showMedia || showGlb;
   }
 
+  function withCacheBuster(url, token) {
+    if (!url) return "";
+    const sep = url.includes("?") ? "&" : "?";
+    return `${url}${sep}t=${encodeURIComponent(String(token))}`;
+  }
+
   function displayChartSwatchResult(result) {
     st.lastSwatchResult = result;
-    const bust = `?t=${Date.now()}`;
-    if (result.front_url) $("chartFrontImg").src = `${result.front_url}${bust}`;
+    const ts = Date.now();
+    if (result.front_url) $("chartFrontImg").src = withCacheBuster(result.front_url, ts);
     else $("chartFrontImg").removeAttribute("src");
-    if (result.angled_url) $("chartAngledImg").src = `${result.angled_url}${bust}`;
+    if (result.angled_url) $("chartAngledImg").src = withCacheBuster(result.angled_url, ts);
     else $("chartAngledImg").removeAttribute("src");
-    if (result.back_url) $("chartBackImg").src = `${result.back_url}${bust}`;
+    if (result.back_url) $("chartBackImg").src = withCacheBuster(result.back_url, ts);
     else $("chartBackImg").removeAttribute("src");
-    if (result.top_url) $("chartTopImg").src = `${result.top_url}${bust}`;
+    if (result.top_url) $("chartTopImg").src = withCacheBuster(result.top_url, ts);
     else $("chartTopImg").removeAttribute("src");
-    if (result.glb_url) $("chartModelViewer").setAttribute("src", `${result.glb_url}${bust}`);
+    if (result.glb_url) $("chartModelViewer").setAttribute("src", withCacheBuster(result.glb_url, ts));
+    else $("chartModelViewer").removeAttribute("src");
     updateChartViewerLabels(result);
     setChartPreviewView(st.activeView);
 

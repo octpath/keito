@@ -462,6 +462,8 @@ def _build_live_courses(
 
 def _compute_shaped_forward_links(
     courses: list[list[_LiveNode]],
+    *,
+    top_bind_off: bool = False,
 ) -> dict[tuple[int, int], _ShapedForwardLink]:
     """Compute outgoing links from every loop-forming `_LiveNode` to its upper child(ren)."""
     num_rows = len(courses)
@@ -535,10 +537,13 @@ def _compute_shaped_forward_links(
                     )
                     break
             else:
+                # Bind-off follows "bind off in pattern" (`above_sign = self_sign`) so knit columns
+                # tuck crowns to -n and purl columns form front purl bumps at +n seamlessly.
+                top_sign = _stitch_sign(node.stitch)
                 links[(r, node.idx)] = _ShapedForwardLink(
                     target_course=cur_r + 1,
                     target_indices=(),
-                    above_sign=_stitch_sign(node.stitch),
+                    above_sign=top_sign,
                     crossing_layer=crossing_layer,
                     crossing_direction=crossing_dir,
                     crossing_raw=crossing_raw,
@@ -546,10 +551,11 @@ def _compute_shaped_forward_links(
                 )
 
             if (r, node.idx) not in links:
+                top_sign = _stitch_sign(node.stitch)
                 links[(r, node.idx)] = _ShapedForwardLink(
                     target_course=cur_r + 1,
                     target_indices=(),
-                    above_sign=_stitch_sign(node.stitch),
+                    above_sign=top_sign,
                 )
 
     return links
@@ -783,7 +789,7 @@ def generate_shaped_or_circular_topology(
     courses, pad_l, pad_r, pad_b, pad_t = _build_live_courses(patch, config)
     padded_rows = len(courses)
     padded_cols = max(len(row) for row in courses)
-    links = _compute_shaped_forward_links(courses)
+    links = _compute_shaped_forward_links(courses, top_bind_off=has_bind_off)
 
     mapper = _SurfaceMapper(
         is_circular=is_circular,
@@ -827,6 +833,8 @@ def generate_shaped_or_circular_topology(
             u_top = u_base
             u_top_left = u_base
             u_top_right = u_base
+            # Keep Row H at full natural stitch height so the 2-legged PSSO bind-off loops open
+            # Row H's knit V's and purl bumps identically to interior rows 1..(H-1).
             v_top = v_base + 1.0
             du_t = du_b
 
@@ -1265,12 +1273,15 @@ def generate_shaped_or_circular_topology(
     def _emit_bind_off_edge(
         top_nodes: list[_LiveNode], last_row_was_ltr: bool
     ) -> list[_PointRecord]:
-        """Generate visible Chain Bind-Off (`< < <` horizontal braid) interlocking Row H crowns."""
+        """Generate authentic 2-legged PSSO Chain Bind-Off loops interlocking Row H & neighbors."""
         if not top_nodes:
             return []
         bo_pts: list[_PointRecord] = []
         v_base = top_nodes[0].v
         v_top = v_base + 1.0
+        # Horizontal PSSO chain ridge sitting cleanly atop Row H's crowns (v_crown = v_top + 0.28).
+        v_bo = v_top + 0.50
+        n_bo = 1.08 * depth_z
 
         # Circular mode: always LTR around 360° with inner-wall BOR step-up.
         # Flat mode: traverse opposite to final row so working yarn flows continuously around edge.
@@ -1281,8 +1292,8 @@ def generate_shaped_or_circular_topology(
 
         if is_circular:
             for v_step, n_step in (
-                (v_base + 0.25, -1.45 * depth_z),
-                (v_base + 0.68, -1.25 * depth_z),
+                (v_base + 0.32, -1.25 * depth_z),
+                (v_top - 0.18, -1.15 * depth_z),
             ):
                 bx, by, bz = mapper.to_xyz(math.pi, v_step, n_step)
                 bo_pts.append(
@@ -1305,10 +1316,10 @@ def generate_shaped_or_circular_topology(
         else:
             side_tag = "left" if bo_ltr else "right"
             s_start = float(_stitch_sign(start_node.stitch))
-            edge_u = start_node.u - 0.56 * d * start_node.du_unit
+            edge_u = start_node.u - 0.54 * d * start_node.du_unit
             for v_turn, n_turn in (
-                (v_base + 0.25, -0.65 * s_start * depth_z),
-                (v_base + 0.70, -0.80 * s_start * depth_z),
+                (v_base + 0.35, -s_start * depth_z),
+                (v_top - 0.16, -s_start * depth_z),
             ):
                 tx, ty, tz = mapper.to_xyz(edge_u, v_turn, n_turn)
                 bo_pts.append(
@@ -1329,31 +1340,58 @@ def generate_shaped_or_circular_topology(
                     )
                 )
 
-        n_bo = len(ordered_bo)
+        n_stitches = len(ordered_bo)
         for step_idx, node in enumerate(ordered_bo):
             u = node.u
             du = node.du_unit
+            u_next = u + d * du
             s = float(_stitch_sign(node.stitch))
-            is_last_flat = (not is_circular) and (step_idx == n_bo - 1)
+            is_last_flat = (not is_circular) and (step_idx == n_stitches - 1)
             if is_last_flat:
-                # Fasten-off neatly tucked inside the outer corner (zero protruding whisker).
+                # Final flat bind-off stitch: emerges through L_{last} & B_{last-1}'s eyelet,
+                # closes a compact horizontal loop cleanly above B_{last-1}'s U-turn rim and
+                # strictly inside the outer corner silhouette, returns through L_{last}, and
+                # tucks the cut tail inward & behind Row H.
                 link_specs = [
-                    (u - 0.36 * d * du, v_top - 0.06, -0.85 * s * depth_z),
-                    (u - 0.14 * d * du, v_top + 0.14, +0.92 * s * depth_z),
-                    (u + 0.08 * d * du, v_top + 0.38, +0.75 * s * depth_z),
-                    (u + 0.15 * d * du, v_top + 0.36, 0.0),
-                    (u + 0.08 * d * du, v_top + 0.32, -0.80 * s * depth_z),
-                    (u + 0.04 * d * du, v_top + 0.00, -0.95 * s * depth_z),
+                    (u - 0.42 * d * du, v_top - 0.16, -s * depth_z),
+                    (u - 0.155 * d * du, v_top - 0.10, -s * depth_z),
+                    (u - 0.155 * d * du, v_top + 0.14, +s * depth_z),
+                    (u - 0.12 * d * du, v_bo - 0.02, 0.0),
+                    (u + 0.00 * d * du, v_bo + 0.24, +0.62 * depth_z),
+                    (u + 0.18 * d * du, v_bo + 0.24, +0.76 * depth_z),
+                    (u + 0.24 * d * du, v_bo + 0.22, 0.0),
+                    (u + 0.18 * d * du, v_bo + 0.24, -0.76 * depth_z),
+                    (u + 0.04 * d * du, v_bo + 0.22, -0.60 * depth_z),
+                    (u + 0.12 * d * du, v_bo - 0.02, 0.0),
+                    (u + 0.155 * d * du, v_top + 0.14, +s * depth_z),
+                    (u + 0.155 * d * du, v_top - 0.10, -s * depth_z),
+                    (u - 0.18 * d * du, v_top - 0.26, -1.55 * depth_z),
                 ]
             else:
-                # Standard interlocking `<` chain bind-off link leaning across toward next stitch.
+                # Authentic 2-legged PSSO chain loop B_k:
+                # 1) Rises through Row H stitch L_k on its open +s side & threads up through
+                #    previous link B_{k-1}'s horizontal eyelet at n = 0.
+                # 2) Crests cleanly over B_{k-1}'s eyelet rim and lays horizontally toward u_next
+                #    with front (+n_bo) & back (-n_bo) legs forming an eyelet around u_next.
+                # 3) Returns down through B_{k-1}'s eyelet & L_k's arch to Row H's sinker.
                 link_specs = [
-                    (u - 0.36 * d * du, v_top - 0.06, -0.85 * s * depth_z),
-                    (u - 0.14 * d * du, v_top + 0.14, +0.92 * s * depth_z),
-                    (u + 0.18 * d * du, v_top + 0.42, +0.85 * s * depth_z),
-                    (u + 0.56 * d * du, v_top + 0.46, +0.10 * s * depth_z),
-                    (u + 0.20 * d * du, v_top + 0.44, -0.85 * s * depth_z),
-                    (u + 0.42 * d * du, v_top + 0.06, -0.90 * s * depth_z),
+                    (u - 0.42 * d * du, v_top - 0.16, -s * depth_z),
+                    (u - 0.155 * d * du, v_top - 0.10, -s * depth_z),
+                    (u - 0.155 * d * du, v_top + 0.14, +s * depth_z),
+                    (u - 0.12 * d * du, v_bo - 0.02, 0.0),
+                    (u + 0.06 * d * du, v_bo + 0.22, +0.62 * depth_z),
+                    (u + 0.36 * d * du, v_bo + 0.18, +n_bo),
+                    (u_next - 0.06 * d * du, v_bo + 0.00, +n_bo),
+                    (u_next + 0.22 * d * du, v_bo - 0.02, +0.84 * depth_z),
+                    (u_next + 0.30 * d * du, v_bo - 0.02, 0.0),
+                    (u_next + 0.22 * d * du, v_bo - 0.02, -0.84 * depth_z),
+                    (u_next - 0.06 * d * du, v_bo + 0.00, -n_bo),
+                    (u + 0.36 * d * du, v_bo + 0.18, -n_bo),
+                    (u + 0.14 * d * du, v_bo + 0.20, -0.58 * depth_z),
+                    (u + 0.14 * d * du, v_bo - 0.02, 0.0),
+                    (u + 0.155 * d * du, v_top + 0.14, +s * depth_z),
+                    (u + 0.155 * d * du, v_top - 0.10, -s * depth_z),
+                    (u + 0.42 * d * du, v_top - 0.16, -s * depth_z),
                 ]
             for u_v, v_v, n_v in link_specs:
                 bx, by, bz = mapper.to_xyz(u_v, v_v, n_v)

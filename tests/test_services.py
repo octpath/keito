@@ -446,11 +446,15 @@ def test_auto_align_no_stitch_multi_inc_protection_and_circular_persistence(
 def test_swatch_service_in_memory_patch_and_content_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    render_calls = 0
+
     def _fake_render_relaxed_cache(cache, yarn, out_dir, *, stem, config=None, on_progress=None):
+        nonlocal render_calls
+        render_calls += 1
         out_path = Path(out_dir)
         out_path.mkdir(parents=True, exist_ok=True)
         front = out_path / f"{stem}_front.webp"
-        front.write_bytes(b"RIFFfakewebp")
+        front.write_bytes(f"RIFFfakewebp_{render_calls}".encode())
         return RenderOutput(
             front_webp=front,
             angled_webp=None,
@@ -483,6 +487,12 @@ def test_swatch_service_in_memory_patch_and_content_cache(
     yarn_a = load_yarn_file(EXAMPLES_YARNS / "worsted_wool_solid.yaml")
     yarn_b = load_yarn_file(EXAMPLES_YARNS / "short_gradient_worsted.yaml")
 
+    # Legacy unversioned cache files must never be reused after SIMULATION_CACHE_VERSION bump.
+    svc.cache_dir.mkdir(parents=True, exist_ok=True)
+    legacy_file = svc.cache_dir / f"p_{hash_a[:12]}__{yarn_a.physics_cache_key()[:16]}.json"
+    legacy_file.write_text("{}", encoding="utf-8")
+    assert svc.has_physics_cache_for_patch(patch_a, yarn_a) is False
+
     res1 = svc.render_patch_swatch(
         patch_a,
         yarn_a,
@@ -493,8 +503,9 @@ def test_swatch_service_in_memory_patch_and_content_cache(
         export_glb=False,
     )
     assert res1.reused_physics_cache is False
+    assert render_calls == 1
 
-    # Same grid content + same yarn physics key -> content-addressed cache HIT!
+    # Same grid content + same yarn physics key -> content-addressed cache HIT, fresh render!
     res2 = svc.render_patch_swatch(
         patch_b,
         yarn_b,
@@ -506,6 +517,21 @@ def test_swatch_service_in_memory_patch_and_content_cache(
     )
     assert res2.reused_physics_cache is True
     assert res2.relax_seconds == 0.0
+    assert render_calls == 2
+
+    # Explicit re-render with identical inputs still regenerates `.webp` when reuse is disabled.
+    res3 = svc.render_patch_swatch(
+        patch_a,
+        yarn_a,
+        patch_label="unsaved_draft_1",
+        iterations=30,
+        device="cpu",
+        render_angled=False,
+        export_glb=False,
+        reuse_existing_renders=False,
+    )
+    assert res3.reused_physics_cache is True
+    assert render_calls == 3
 
 
 def test_fast_strand_preview_generates_png_and_reflects_fuzz() -> None:

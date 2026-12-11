@@ -485,7 +485,9 @@ function linkKey(r: number, idx: number): string {
   return `${r}:${idx}`;
 }
 
-function computeShapedForwardLinks(courses: readonly LiveNode[][]): Map<string, ShapedForwardLink> {
+function computeShapedForwardLinks(
+  courses: readonly LiveNode[][],
+): Map<string, ShapedForwardLink> {
   const numRows = courses.length;
   const childrenMap: Array<Map<number, Array<[number, CableLayer | null, number]>>> = Array.from(
     { length: numRows },
@@ -573,10 +575,11 @@ function computeShapedForwardLinks(courses: readonly LiveNode[][]): Map<string, 
       }
 
       if (!broke) {
+        const topSign = stitchSign(node.stitch);
         links.set(linkKey(r, node.idx), {
           targetCourse: curR + 1,
           targetIndices: [],
-          aboveSign: stitchSign(node.stitch),
+          aboveSign: topSign,
           crossingLayer,
           crossingDirection: crossingDir,
           crossingRaw,
@@ -588,10 +591,11 @@ function computeShapedForwardLinks(courses: readonly LiveNode[][]): Map<string, 
       }
 
       if (!links.has(linkKey(r, node.idx))) {
+        const topSign = stitchSign(node.stitch);
         links.set(linkKey(r, node.idx), {
           targetCourse: curR + 1,
           targetIndices: [],
-          aboveSign: stitchSign(node.stitch),
+          aboveSign: topSign,
           crossingLayer: null,
           crossingDirection: null,
           crossingRaw: null,
@@ -1241,6 +1245,8 @@ export function generateShapedOrCircularTopology(
     const boPts: PointRecord[] = [];
     const vBase = topNodes[0].v;
     const vTop = vBase + 1.0;
+    const vBo = vTop + 0.50;
+    const nBo = 1.08 * depthZ;
 
     const boLtr = isCircular ? true : !lastRowWasLtr;
     const d = boLtr ? 1.0 : -1.0;
@@ -1249,8 +1255,8 @@ export function generateShapedOrCircularTopology(
 
     if (isCircular) {
       for (const [vStep, nStep] of [
-        [vBase + 0.25, -1.45 * depthZ],
-        [vBase + 0.68, -1.25 * depthZ],
+        [vBase + 0.32, -1.25 * depthZ],
+        [vTop - 0.18, -1.15 * depthZ],
       ] as const) {
         const [bx, by, bz] = mapper.toXyz(Math.PI, vStep, nStep);
         boPts.push({
@@ -1272,10 +1278,10 @@ export function generateShapedOrCircularTopology(
     } else {
       const sideTag = boLtr ? "left" : "right";
       const sStart = stitchSign(startNode.stitch);
-      const edgeU = startNode.u - 0.56 * d * startNode.duUnit;
+      const edgeU = startNode.u - 0.54 * d * startNode.duUnit;
       for (const [vTurn, nTurn] of [
-        [vBase + 0.25, -0.65 * sStart * depthZ],
-        [vBase + 0.70, -0.80 * sStart * depthZ],
+        [vBase + 0.35, -sStart * depthZ],
+        [vTop - 0.16, -sStart * depthZ],
       ] as const) {
         const [tx, ty, tz] = mapper.toXyz(edgeU, vTurn, nTurn);
         boPts.push({
@@ -1296,29 +1302,48 @@ export function generateShapedOrCircularTopology(
       }
     }
 
-    const nBo = orderedBo.length;
-    for (let stepIdx = 0; stepIdx < nBo; stepIdx++) {
+    const nStitches = orderedBo.length;
+    for (let stepIdx = 0; stepIdx < nStitches; stepIdx++) {
       const node = orderedBo[stepIdx];
       const u = node.u;
       const du = node.duUnit;
+      const uNext = u + d * du;
       const s = stitchSign(node.stitch);
-      const isLastFlat = !isCircular && stepIdx === nBo - 1;
+      const isLastFlat = !isCircular && stepIdx === nStitches - 1;
       const linkSpecs: Array<[number, number, number]> = isLastFlat
         ? [
-            [u - 0.36 * d * du, vTop - 0.06, -0.85 * s * depthZ],
-            [u - 0.14 * d * du, vTop + 0.14, +0.92 * s * depthZ],
-            [u + 0.08 * d * du, vTop + 0.38, +0.75 * s * depthZ],
-            [u + 0.15 * d * du, vTop + 0.36, 0.0],
-            [u + 0.08 * d * du, vTop + 0.32, -0.80 * s * depthZ],
-            [u + 0.04 * d * du, vTop + 0.00, -0.95 * s * depthZ],
+            [u - 0.42 * d * du, vTop - 0.16, -s * depthZ],
+            [u - 0.155 * d * du, vTop - 0.10, -s * depthZ],
+            [u - 0.155 * d * du, vTop + 0.14, +s * depthZ],
+            [u - 0.12 * d * du, vBo - 0.02, 0.0],
+            [u + 0.00 * d * du, vBo + 0.24, +0.62 * depthZ],
+            [u + 0.18 * d * du, vBo + 0.24, +0.76 * depthZ],
+            [u + 0.24 * d * du, vBo + 0.22, 0.0],
+            [u + 0.18 * d * du, vBo + 0.24, -0.76 * depthZ],
+            [u + 0.04 * d * du, vBo + 0.22, -0.60 * depthZ],
+            [u + 0.12 * d * du, vBo - 0.02, 0.0],
+            [u + 0.155 * d * du, vTop + 0.14, +s * depthZ],
+            [u + 0.155 * d * du, vTop - 0.10, -s * depthZ],
+            [u - 0.18 * d * du, vTop - 0.26, -1.55 * depthZ],
           ]
         : [
-            [u - 0.36 * d * du, vTop - 0.06, -0.85 * s * depthZ],
-            [u - 0.14 * d * du, vTop + 0.14, +0.92 * s * depthZ],
-            [u + 0.18 * d * du, vTop + 0.42, +0.85 * s * depthZ],
-            [u + 0.56 * d * du, vTop + 0.46, +0.10 * s * depthZ],
-            [u + 0.20 * d * du, vTop + 0.44, -0.85 * s * depthZ],
-            [u + 0.42 * d * du, vTop + 0.06, -0.90 * s * depthZ],
+            [u - 0.42 * d * du, vTop - 0.16, -s * depthZ],
+            [u - 0.155 * d * du, vTop - 0.10, -s * depthZ],
+            [u - 0.155 * d * du, vTop + 0.14, +s * depthZ],
+            [u - 0.12 * d * du, vBo - 0.02, 0.0],
+            [u + 0.06 * d * du, vBo + 0.22, +0.62 * depthZ],
+            [u + 0.36 * d * du, vBo + 0.18, +nBo],
+            [uNext - 0.06 * d * du, vBo + 0.00, +nBo],
+            [uNext + 0.22 * d * du, vBo - 0.02, +0.84 * depthZ],
+            [uNext + 0.30 * d * du, vBo - 0.02, 0.0],
+            [uNext + 0.22 * d * du, vBo - 0.02, -0.84 * depthZ],
+            [uNext - 0.06 * d * du, vBo + 0.00, -nBo],
+            [u + 0.36 * d * du, vBo + 0.18, -nBo],
+            [u + 0.14 * d * du, vBo + 0.20, -0.58 * depthZ],
+            [u + 0.14 * d * du, vBo - 0.02, 0.0],
+            [u + 0.155 * d * du, vTop + 0.14, +s * depthZ],
+            [u + 0.155 * d * du, vTop - 0.10, -s * depthZ],
+            [u + 0.42 * d * du, vTop - 0.16, -s * depthZ],
           ];
       for (const [uV, vV, nV] of linkSpecs) {
         const [bx, by, bz] = mapper.toXyz(uV, vV, nV);

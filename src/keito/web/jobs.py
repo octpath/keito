@@ -182,6 +182,7 @@ class SwatchJobManager:
                         render_back=render_back,
                         render_top=render_top,
                         export_glb=export_glb,
+                        reuse_existing_renders=False,
                         gradient_plan=gradient_plan,
                         on_progress=_on_progress,
                     )
@@ -197,6 +198,7 @@ class SwatchJobManager:
                         render_back=render_back,
                         render_top=render_top,
                         export_glb=export_glb,
+                        reuse_existing_renders=False,
                         gradient_plan=gradient_plan,
                         on_progress=_on_progress,
                     )
@@ -224,6 +226,7 @@ class SwatchJobManager:
         result_dict: dict[str, Any] | None = None
         if job.result is not None:
             r = job.result
+            buster = f"?v={job.job_id}"
             result_dict = {
                 "run_id": r.run_id,
                 "patch_id": r.patch_id,
@@ -239,11 +242,11 @@ class SwatchJobManager:
                 "gradient_plan": (
                     r.gradient_plan.model_dump(mode="json") if r.gradient_plan else None
                 ),
-                "front_url": f"{asset_prefix}/{r.front_rel}" if r.front_rel else None,
-                "angled_url": f"{asset_prefix}/{r.angled_rel}" if r.angled_rel else None,
-                "back_url": f"{asset_prefix}/{r.back_rel}" if r.back_rel else None,
-                "top_url": f"{asset_prefix}/{r.top_rel}" if r.top_rel else None,
-                "glb_url": f"{asset_prefix}/{r.glb_rel}" if r.glb_rel else None,
+                "front_url": f"{asset_prefix}/{r.front_rel}{buster}" if r.front_rel else None,
+                "angled_url": f"{asset_prefix}/{r.angled_rel}{buster}" if r.angled_rel else None,
+                "back_url": f"{asset_prefix}/{r.back_rel}{buster}" if r.back_rel else None,
+                "top_url": f"{asset_prefix}/{r.top_rel}{buster}" if r.top_rel else None,
+                "glb_url": f"{asset_prefix}/{r.glb_rel}{buster}" if r.glb_rel else None,
                 "cycles_backend": r.render_output.cycles_backend,
                 "fuzz_applied": r.render_output.fuzz_applied,
                 "front_bytes": r.render_output.front_bytes,

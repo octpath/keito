@@ -233,6 +233,141 @@ describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
     expect(coMaxY - coMinY).toBeLessThan(0.85 * prep.resampled.pitchY);
   }, 30_000);
 
+  it("converges alternating k/p bulky PSSO bind_off cleanly without piercing or width distortion", async () => {
+    const bulky = yarns.get("undyed_heather_bulky")!;
+    const seedPatch = patches.get("seed_swatch_10x10")!;
+    const prep = preparePatchPhysics(seedPatch, bulky, "fast", { iterations: 200 });
+    const rs = prep.resampled;
+    const r0 = bulky.thickness.radius_mm;
+
+    const prob = compileRelaxationProblem(rs, bulky, {
+      config: prep.resolvedConfig,
+      alreadyResolvedConfig: true,
+    });
+
+    const boSegs: number[] = [];
+    const rTopSegs: number[] = [];
+    for (let i = 0; i < rs.numPoints - 1; i++) {
+      if (rs.pointKind[i] === "bind_off" || rs.pointKind[i + 1] === "bind_off") {
+        boSegs.push(i);
+      }
+      if (rs.patchRow[i] === seedPatch.numRows && rs.pointKind[i] === "stitch") {
+        rTopSegs.push(i);
+      }
+    }
+    const segSegDist = (
+      pos: Float32Array | Float64Array,
+      ia: number,
+      ib: number,
+    ): number => {
+      const p0x = pos[ia * 3];
+      const p0y = pos[ia * 3 + 1];
+      const p0z = pos[ia * 3 + 2];
+      const ux = pos[(ia + 1) * 3] - p0x;
+      const uy = pos[(ia + 1) * 3 + 1] - p0y;
+      const uz = pos[(ia + 1) * 3 + 2] - p0z;
+      const q0x = pos[ib * 3];
+      const q0y = pos[ib * 3 + 1];
+      const q0z = pos[ib * 3 + 2];
+      const vx = pos[(ib + 1) * 3] - q0x;
+      const vy = pos[(ib + 1) * 3 + 1] - q0y;
+      const vz = pos[(ib + 1) * 3 + 2] - q0z;
+      const wx = p0x - q0x;
+      const wy = p0y - q0y;
+      const wz = p0z - q0z;
+      const a = ux * ux + uy * uy + uz * uz + 1e-12;
+      const b = ux * vx + uy * vy + uz * vz;
+      const c = vx * vx + vy * vy + vz * vz + 1e-12;
+      const d = ux * wx + uy * wy + uz * wz;
+      const e = vx * wx + vy * wy + vz * wz;
+      const den = a * c - b * b;
+      let s = den > 1e-10 ? (b * e - c * d) / den : 0;
+      s = Math.max(0, Math.min(1, s));
+      const t = Math.max(0, Math.min(1, (b * s + e) / c));
+      s = Math.max(0, Math.min(1, (b * t - d) / a));
+      const dx = wx + s * ux - t * vx;
+      const dy = wy + s * uy - t * vy;
+      const dz = wz + s * uz - t * vz;
+      return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    };
+
+    const minPairDistR = (
+      pos: Float32Array | Float64Array,
+      segsA: number[],
+      segsB: number[],
+      same: boolean,
+    ): number => {
+      let minDist = Infinity;
+      for (let idxA = 0; idxA < segsA.length; idxA++) {
+        const a = segsA[idxA];
+        const startB = same ? idxA + 1 : 0;
+        for (let idxB = startB; idxB < segsB.length; idxB++) {
+          const b = segsB[idxB];
+          if (Math.abs(prob.segArcMid[a] - prob.segArcMid[b]) < prob.exclusionArcLen) continue;
+          const d = segSegDist(pos, a, b);
+          if (d < minDist) minDist = d;
+        }
+      }
+      return minDist / r0;
+    };
+
+    // 1. Clean initial clearances against Row H and self-links (>= 0.50 r0)
+    expect(minPairDistR(rs.points, boSegs, rTopSegs, false)).toBeGreaterThanOrEqual(0.5);
+    expect(minPairDistR(rs.points, boSegs, boSegs, true)).toBeGreaterThanOrEqual(0.5);
+
+    const res = await runCpuRelaxationAsync(prob, {
+      snapshotInterval: 100,
+      yieldInterval: 20,
+    });
+    expect(Number.isFinite(res.finalEnergy)).toBe(true);
+
+    // 2. Relaxed non-penetration clearances (>= 1.05 r0)
+    expect(minPairDistR(res.positions, boSegs, rTopSegs, false)).toBeGreaterThanOrEqual(1.05);
+    expect(minPairDistR(res.positions, boSegs, boSegs, true)).toBeGreaterThanOrEqual(1.05);
+
+    // 3. Balanced top braid Z across alternating k/p columns & accurate swatch width match
+    const boYs: number[] = [];
+    for (let i = 0; i < rs.numPoints; i++) {
+      if (rs.pointKind[i] === "bind_off") boYs.push(res.positions[i * 3 + 1]);
+    }
+    boYs.sort((a, b) => a - b);
+    const boYMed = boYs[Math.floor(boYs.length / 2)];
+    const colMeanZ: number[] = [];
+    let boMinX = Infinity;
+    let boMaxX = -Infinity;
+    let midMinX = Infinity;
+    let midMaxX = -Infinity;
+    for (let c = 1; c <= seedPatch.numCols; c++) {
+      let zSum = 0;
+      let zCnt = 0;
+      for (let i = 0; i < rs.numPoints; i++) {
+        if (rs.pointKind[i] === "bind_off" && rs.patchCol[i] === c && res.positions[i * 3 + 1] >= boYMed) {
+          zSum += res.positions[i * 3 + 2];
+          zCnt++;
+        }
+      }
+      if (zCnt > 0) colMeanZ.push(zSum / zCnt);
+    }
+    for (let i = 0; i < rs.numPoints; i++) {
+      const x = res.positions[i * 3];
+      if (rs.pointKind[i] === "bind_off") {
+        if (x < boMinX) boMinX = x;
+        if (x > boMaxX) boMaxX = x;
+      } else if (rs.pointKind[i] === "stitch" && rs.patchRow[i] >= 4 && rs.patchRow[i] <= 7) {
+        if (x < midMinX) midMinX = x;
+        if (x > midMaxX) midMaxX = x;
+      }
+    }
+    const meanZ = colMeanZ.reduce((s, v) => s + v, 0) / colMeanZ.length;
+    const zStd = Math.sqrt(
+      colMeanZ.reduce((s, v) => s + (v - meanZ) * (v - meanZ), 0) / colMeanZ.length,
+    );
+    expect(zStd).toBeLessThan(0.30 * r0);
+    const widthRatio = (boMaxX - boMinX) / (midMaxX - midMinX);
+    expect(widthRatio).toBeGreaterThanOrEqual(0.95);
+    expect(widthRatio).toBeLessThanOrEqual(1.05);
+  }, 30_000);
+
   it("shares identical physicsCacheKey across color-only yarn changes for 0ms re-skinning", async () => {
     const patch = patches.get("basic_rib_2x2")!;
     const keySolid = computePhysicsCacheKey(patch, worstedSolid, "fast");

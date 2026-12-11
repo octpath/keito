@@ -78,6 +78,9 @@ class SolverConfig(BaseModel):
     k_edge_interlock: float = Field(default=80.0, ge=0.0)
     k_edge_y: float = Field(default=7.0, ge=0.0)
     k_edge_z: float = Field(default=2.2, ge=0.0)
+    # Translation-invariant horizontal Y-leveling for bind-off (zero net Y force so top edge
+    # follows natural vertical fabric contraction without stretching Row H!)
+    k_bo_level_y: float = Field(default=5.5, ge=0.0)
 
     # Optimizer & tunneling prevention
     lr_radius_scale: float = Field(default=0.08, gt=0.001, le=0.5)
@@ -296,11 +299,13 @@ def _compute_energy_terms(
     edge_interlock_b: torch.Tensor | None = None,
     edge_interlock_dist: torch.Tensor | None = None,
     finished_edge_idx: torch.Tensor | None = None,
+    finished_edge_y_weights: torch.Tensor | None = None,
+    finished_edge_z_weights: torch.Tensor | None = None,
+    bind_off_level_y_idx: torch.Tensor | None = None,
     free_selvedge_idx: torch.Tensor | None = None,
     circ_cast_on_idx: torch.Tensor | None = None,
     circ_cast_on_tangent: torch.Tensor | None = None,
     circ_cast_on_r0: torch.Tensor | None = None,
-    circ_bind_off_idx: torch.Tensor | None = None,
     edge_ring_closures: tuple[tuple[int, int, float], ...] = (),
     beta: float,
     r0: float,
@@ -436,10 +441,6 @@ def _compute_energy_terms(
                 + (0.14 * cfg.k_pin_y) * torch.sum(tang_co * tang_co)
                 + (0.015 * cfg.k_pin_y) * torch.sum(r_co_err * r_co_err)
             )
-        # Circular visible bind-off ring: gentle horizontal Y-leveling, FREE radius R!
-        if circ_bind_off_idx is not None and circ_bind_off_idx.numel() > 0:
-            d_bo = disp[circ_bind_off_idx]
-            e_bound = e_bound + 0.5 * inv_r * (0.45 * cfg.k_pin_y) * torch.sum(d_bo[:, 1] ** 2)
         # Crown gather drawstring: smooth radial cinch toward a tight sealed apex
         # plus explicit bidirectional eyelet tether binding every top-row stitch crown `C_k` to its
         # drawstring eyelet `G_k` (makes drawstring slip-out / top-row collapse impossible!).
@@ -509,14 +510,19 @@ def _compute_energy_terms(
             d_in = disp[inner_dummy_mask]
             e_bound = e_bound + 0.5 * inv_r * cfg.k_inner_dummy_z * torch.sum(d_in[:, 2] ** 2)
 
-        # Flat finished edges (`cast_on` / `bind_off`): gentle Y & mat-Z blocking while keeping X
-        # 100% free so 2x2 rib and cables draw in naturally without edge curl!
+        # Flat finished edges (`cast_on` / `bind_off`): cast_on pins Y & Z while bind_off has
+        # ZERO absolute Y pin (uses translation-invariant E_bo_level_y below) and gentle Z support.
         if finished_edge_idx is not None and finished_edge_idx.numel() > 0:
             d_fe = disp[finished_edge_idx]
-            e_bound = e_bound + 0.5 * inv_r * (
-                cfg.k_edge_y * torch.sum(d_fe[:, 1] ** 2)
-                + cfg.k_edge_z * torch.sum(d_fe[:, 2] ** 2)
-            )
+            if finished_edge_y_weights is not None:
+                e_fe_y = cfg.k_edge_y * torch.sum(finished_edge_y_weights * (d_fe[:, 1] ** 2))
+            else:
+                e_fe_y = cfg.k_edge_y * torch.sum(d_fe[:, 1] ** 2)
+            if finished_edge_z_weights is not None:
+                e_fe_z = cfg.k_edge_z * torch.sum(finished_edge_z_weights * (d_fe[:, 2] ** 2))
+            else:
+                e_fe_z = cfg.k_edge_z * torch.sum(d_fe[:, 2] ** 2)
+            e_bound = e_bound + 0.5 * inv_r * (e_fe_y + e_fe_z)
             # Global X centering prevents whole finished piece from drifting laterally when unpinned
             mean_x_flat = torch.mean(pos[:, 0])
             e_bound = e_bound + 0.5 * inv_r * 0.25 * (mean_x_flat * mean_x_flat)
@@ -555,6 +561,17 @@ def _compute_energy_terms(
             e_bound = e_bound + 0.5 * inv_r * cfg.k_stitch_roll_z * torch.sum(
                 (roll_left_counts + roll_right_counts).unsqueeze(-1) * (d_sym * d_sym)
             )
+
+    # Translation-invariant bind-off Y-leveling (flat & circular): zero net Y force so top edge
+    # follows natural vertical fabric contraction while preventing waviness or tilt.
+    if (
+        bind_off_level_y_idx is not None
+        and bind_off_level_y_idx.numel() > 0
+        and cfg.k_bo_level_y > 0.0
+    ):
+        dy_bo = disp[bind_off_level_y_idx, 1]
+        dy_bo_rel = dy_bo - torch.mean(dy_bo)
+        e_bound = e_bound + 0.5 * inv_r * cfg.k_bo_level_y * torch.sum(dy_bo_rel * dy_bo_rel)
 
     total = e_stretch + e_bend + e_contact + e_bound
     return total, e_stretch, e_bend, e_contact, e_bound
@@ -916,11 +933,13 @@ def relax_centerline(
     edge_interlock_b: torch.Tensor | None = None
     edge_interlock_dist: torch.Tensor | None = None
     finished_edge_idx: torch.Tensor | None = None
+    finished_edge_y_weights: torch.Tensor | None = None
+    finished_edge_z_weights: torch.Tensor | None = None
+    bind_off_level_y_idx: torch.Tensor | None = None
     free_selvedge_idx: torch.Tensor | None = None
     circ_cast_on_idx: torch.Tensor | None = None
     circ_cast_on_tangent: torch.Tensor | None = None
     circ_cast_on_r0: torch.Tensor | None = None
-    circ_bind_off_idx: torch.Tensor | None = None
     edge_ring_closures_list: list[tuple[int, int, float]] = []
 
     has_cast_on = resampled.bottom_edge == "cast_on"
@@ -1014,34 +1033,54 @@ def relax_centerline(
                 ):
                     top_by_col.setdefault(pc_i, []).append(i_pt)
 
+            r_xy_mean_bo = (
+                float(torch.mean(seg_col_radii_xy).item()) if seg_col_radii_xy.numel() > 0 else r0
+            )
+            d_core_xy_bo = 2.0 * cfg.core_compression * cfg.beta_end * r_xy_mean_bo
+            bo_interlock_min = max(1.12 * r0, 0.88 * d_core_xy_bo)
+            bo_interlock_max = 1.85 * r0
+
             for col_k, bo_pts_k in sorted(bo_by_col.items()):
                 top_pts_k = top_by_col.get(col_k)
                 if not top_pts_k:
                     continue
-                # Pair Row H stitch k's crown apex with the eyelet pull-through of bind-off link k.
+                # Pair Row H stitch k's crown apex with both the rising (first-third) and returning
+                # (last-third) PSSO root legs of B_k so neither leg can slip out during warmup
+                # while leaving B_k's horizontal eyelet free to embrace B_{k+1}.
                 lo_t = len(top_pts_k) // 4
                 hi_t = max(lo_t + 1, (3 * len(top_pts_k)) // 4)
-                bo_eye = bo_pts_k[min(len(bo_pts_k) - 1, max(0, len(bo_pts_k) // 5))]
-                bo_pt = resampled.points[bo_eye]
-                c_anchor = min(
+                c_anchor = max(
                     top_pts_k[lo_t:hi_t],
-                    key=lambda idx: float(np.linalg.norm(resampled.points[idx] - bo_pt)),
+                    key=lambda idx: float(resampled.points[idx, 1]),
                 )
-                d_init = float(np.linalg.norm(resampled.points[c_anchor] - bo_pt))
-                ei_a.append(c_anchor)
-                ei_b.append(bo_eye)
-                ei_d.append(float(np.clip(d_init, 0.85 * r0, 1.85 * r0)))
+                c_pt = resampled.points[c_anchor]
+                n_bo_k = len(bo_pts_k)
+                in_end = max(1, n_bo_k // 3)
+                out_start = min(n_bo_k - 1, (2 * n_bo_k) // 3)
+                bo_in = min(
+                    bo_pts_k[:in_end],
+                    key=lambda idx: float(np.linalg.norm(resampled.points[idx] - c_pt)),
+                )
+                bo_out = min(
+                    bo_pts_k[out_start:],
+                    key=lambda idx: float(np.linalg.norm(resampled.points[idx] - c_pt)),
+                )
+                for bo_anchor in (bo_in, bo_out):
+                    d_init = float(np.linalg.norm(resampled.points[bo_anchor] - c_pt))
+                    ei_a.append(c_anchor)
+                    ei_b.append(bo_anchor)
+                    ei_d.append(float(np.clip(d_init, bo_interlock_min, bo_interlock_max)))
 
-            if is_circular and bo_all_idx:
-                circ_bind_off_idx = torch.tensor(bo_all_idx, dtype=torch.long, device=device)
-                if len(bo_all_idx) >= 2:
+            if bo_all_idx:
+                bind_off_level_y_idx = torch.tensor(bo_all_idx, dtype=torch.long, device=device)
+                if is_circular and len(bo_all_idx) >= 2:
                     d_bo_close = float(
                         np.linalg.norm(
                             resampled.points[bo_all_idx[-1]] - resampled.points[bo_all_idx[0]]
                         )
                     )
                     edge_ring_closures_list.append(
-                        (bo_all_idx[0], bo_all_idx[-1], max(0.30 * r0, 0.94 * d_bo_close))
+                        (bo_all_idx[0], bo_all_idx[-1], max(1.05 * r0, 0.94 * d_bo_close))
                     )
 
         if ei_a:
@@ -1055,9 +1094,24 @@ def relax_centerline(
                 dtype=bool,
             )
             if np.any(fe_np):
-                finished_edge_idx = torch.tensor(
-                    np.flatnonzero(fe_np), dtype=torch.long, device=device
+                fe_indices = np.flatnonzero(fe_np)
+                finished_edge_idx = torch.tensor(fe_indices, dtype=torch.long, device=device)
+                fe_y_w = np.array(
+                    [
+                        0.0 if resampled.point_kind[int(i)] == "bind_off" else 1.0
+                        for i in fe_indices
+                    ],
+                    dtype=np.float32,
                 )
+                finished_edge_y_weights = torch.tensor(fe_y_w, dtype=torch.float32, device=device)
+                fe_z_w = np.array(
+                    [
+                        0.35 if resampled.point_kind[int(i)] == "bind_off" else 1.0
+                        for i in fe_indices
+                    ],
+                    dtype=np.float32,
+                )
+                finished_edge_z_weights = torch.tensor(fe_z_w, dtype=torch.float32, device=device)
             selv_np = np.array(
                 [
                     resampled.point_kind[i] == "selvedge" and not resampled.is_pinned[i]
@@ -1319,11 +1373,13 @@ def relax_centerline(
             edge_interlock_b=edge_interlock_b,
             edge_interlock_dist=edge_interlock_dist,
             finished_edge_idx=finished_edge_idx,
+            finished_edge_y_weights=finished_edge_y_weights,
+            finished_edge_z_weights=finished_edge_z_weights,
+            bind_off_level_y_idx=bind_off_level_y_idx,
             free_selvedge_idx=free_selvedge_idx,
             circ_cast_on_idx=circ_cast_on_idx,
             circ_cast_on_tangent=circ_cast_on_tangent,
             circ_cast_on_r0=circ_cast_on_r0,
-            circ_bind_off_idx=circ_bind_off_idx,
             edge_ring_closures=edge_ring_closures,
             beta=beta,
             r0=r0,

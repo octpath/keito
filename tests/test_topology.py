@@ -849,7 +849,7 @@ class TestPhase32ShapingAndCircularTopology:
         co_f = [i for i, k in enumerate(topo_f.point_kind) if k == "cast_on"]
         bo_f = [i for i, k in enumerate(topo_f.point_kind) if k == "bind_off"]
         assert len(co_f) == 10 * 7
-        assert len(bo_f) == 10 * 6
+        assert len(bo_f) == 9 * 17 + 13
         assert all(not topo_f.is_dummy[i] for i in co_f + bo_f)
         min_df, _ = min_non_adjacent_segment_distance(topo_f.points)
         assert min_df > 0.10 * r0
@@ -867,6 +867,6 @@ class TestPhase32ShapingAndCircularTopology:
         co_c = [i for i, k in enumerate(topo_c.point_kind) if k == "cast_on"]
         bo_c = [i for i, k in enumerate(topo_c.point_kind) if k == "bind_off"]
         assert len(co_c) == 24 * 7
-        assert len(bo_c) == 24 * 6
+        assert len(bo_c) == 24 * 17
         min_dc, _ = min_non_adjacent_segment_distance(topo_c.points)
         assert min_dc > 0.10 * r0

@@ -729,6 +729,27 @@ export function evaluateEnergyAndGradient(
         }
       }
     }
+
+    // 4j. Translation-invariant bind-off Y-leveling (flat & circular): net Y force === 0
+    const boLvl = problem.bindOffLevelYIdx;
+    if (boLvl.length > 0 && cfg.kBoLevelY > 0.0) {
+      const posInit = problem.posInit;
+      let sumDy = 0.0;
+      for (let k = 0; k < boLvl.length; k++) {
+        const yOff = boLvl[k] * 3 + 1;
+        sumDy += pos[yOff] - posInit[yOff];
+      }
+      const meanDy = sumDy / boLvl.length;
+      const wBo = invR * cfg.kBoLevelY;
+      for (let k = 0; k < boLvl.length; k++) {
+        const yOff = boLvl[k] * 3 + 1;
+        const rDy = pos[yOff] - posInit[yOff] - meanDy;
+        eBound += 0.5 * wBo * rDy * rDy;
+        if (grad !== null) {
+          grad[yOff] += wBo * rDy;
+        }
+      }
+    }
   }
 
   outEnergy.stretch = eStretch;

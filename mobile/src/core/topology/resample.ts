@@ -385,7 +385,7 @@ export function resampleTopology(
     } else if (gKind === "cast_on_join") {
       restLengths[i] = Math.max(0.18 * r0, 0.98 * lInit);
     } else if (gKind === "bind_off") {
-      restLengths[i] = Math.max(0.18 * r0, 0.94 * lInit);
+      restLengths[i] = Math.max(0.18 * r0, 0.88 * lInit);
     } else if (gKind === "crown_gather") {
       restLengths[i] = Math.max(0.20 * r0, 0.90 * lInit);
     } else if (gKind === "crown_gather_lead") {

@@ -22,6 +22,7 @@ from keito.services.patch_service import (
     patch_content_hash,
 )
 from keito.solver import (
+    SIMULATION_CACHE_VERSION,
     RelaxationMetrics,
     RelaxedPatchCache,
     SolverConfig,
@@ -292,17 +293,21 @@ class SwatchPreviewService:
         return self.patch_service.load_patch(patch_id)
 
     def _disk_cache_path(self, patch_hash: str, phys_key: str) -> Path:
-        return self.cache_dir / f"p_{patch_hash[:12]}__{phys_key[:16]}.json"
+        return (
+            self.cache_dir
+            / f"v{SIMULATION_CACHE_VERSION}_p_{patch_hash[:12]}__{phys_key[:16]}.json"
+        )
 
     def cached_physics_keys_for_hash(self, patch_hash: str) -> set[str]:
         """Return all `yarn_physics_cache_key` values cached for a patch `content_hash`."""
         keys: set[str] = {k for (ph, k) in self._mem_cache if ph == patch_hash}
         if self.cache_dir.is_dir():
-            prefix = f"p_{patch_hash[:12]}__"
+            prefix = f"v{SIMULATION_CACHE_VERSION}_p_{patch_hash[:12]}__"
             for path in self.cache_dir.glob(f"{prefix}*.json"):
                 try:
                     cached = RelaxedPatchCache.from_json_file(path)
-                    keys.add(cached.yarn_physics_cache_key)
+                    if cached.cache_version == SIMULATION_CACHE_VERSION:
+                        keys.add(cached.yarn_physics_cache_key)
                 except Exception:
                     continue
         return keys
@@ -356,15 +361,19 @@ class SwatchPreviewService:
 
         disk_path = self._disk_cache_path(patch_hash, phys_key)
         if disk_path.is_file():
-            emit_log(
-                on_progress,
-                "cache",
-                f"DISK CACHE HIT at {disk_path.name} -> loading & running reskin_with_yarn()",
-                progress=0.66,
-            )
-            base_cache = RelaxedPatchCache.from_json_file(disk_path)
-            self._mem_cache[mem_key] = base_cache
-            return base_cache.reskin_with_yarn(yarn), True, 0.0
+            try:
+                base_cache = RelaxedPatchCache.from_json_file(disk_path)
+            except Exception:
+                base_cache = None
+            if base_cache is not None and base_cache.cache_version == SIMULATION_CACHE_VERSION:
+                emit_log(
+                    on_progress,
+                    "cache",
+                    f"DISK CACHE HIT at {disk_path.name} -> loading & running reskin_with_yarn()",
+                    progress=0.66,
+                )
+                self._mem_cache[mem_key] = base_cache
+                return base_cache.reskin_with_yarn(yarn), True, 0.0
 
         emit_log(
             on_progress,
@@ -427,7 +436,7 @@ class SwatchPreviewService:
         is_circular = patch.knitting_mode == "circular"
         want_top = bool(render_top and is_circular)
         sig = hashlib.sha256(
-            f"{p_hash}|{yarn.model_dump_json()}|{samples}|{width}|"
+            f"v{SIMULATION_CACHE_VERSION}|{p_hash}|{yarn.model_dump_json()}|{samples}|{width}|"
             f"{int(render_angled)}|{int(render_back)}|{int(want_top)}|{int(export_glb)}".encode()
         ).hexdigest()[:12]
         run_id = f"{safe_prefix}__{sig}"

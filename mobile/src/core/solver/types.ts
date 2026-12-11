@@ -58,6 +58,7 @@ export interface SolverConfig {
   readonly kEdgeInterlock: number;
   readonly kEdgeY: number;
   readonly kEdgeZ: number;
+  readonly kBoLevelY: number;
 
   // Optimizer & tunneling prevention
   readonly lrRadiusScale: number;
@@ -101,6 +102,7 @@ export const DEFAULT_SOLVER_CONFIG: SolverConfig = {
   kEdgeInterlock: 80.0,
   kEdgeY: 7.0,
   kEdgeZ: 2.2,
+  kBoLevelY: 5.5,
 
   lrRadiusScale: 0.08,
   minLrFraction: 0.12,

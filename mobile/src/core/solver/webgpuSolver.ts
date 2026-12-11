@@ -70,7 +70,7 @@ struct StepUniform {
 
   numBorFirstPts: u32,
   numBorLastPts: u32,
-  _pad0: u32,
+  numBoLevelY: u32,
   _pad1: u32,
 
   r0: f32,
@@ -100,7 +100,7 @@ struct StepUniform {
 
   invBias1: f32,
   invBias2: f32,
-  _pad2: f32,
+  kBoLevelY: f32,
   _pad3: f32,
 };
 `;
@@ -121,7 +121,7 @@ fn csClear(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (idx < u.numPoints * 3u) {
     atomicStore(&gradAtomic[idx], 0u);
   }
-  if (idx < 2u) {
+  if (idx < 3u) {
     atomicStore(&globalXZSum[idx], 0u);
   }
   if (idx < u.numPlainCells) {
@@ -802,6 +802,56 @@ fn csBorScatterLast(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
+const WGSL_BO_LEVEL = /* wgsl */ `
+${STEP_UNIFORM_WGSL}
+@group(0) @binding(0) var<uniform> u: StepUniform;
+@group(1) @binding(0) var<storage, read> pos: array<f32>;
+@group(1) @binding(1) var<storage, read> posInit: array<f32>;
+@group(1) @binding(2) var<storage, read> boLevelIdx: array<u32>;
+@group(1) @binding(3) var<storage, read_write> globalXZSum: array<atomic<u32>>;
+@group(1) @binding(4) var<storage, read_write> gradAtomic: array<atomic<u32>>;
+
+fn addBoDySum(val: f32) {
+  if (val == 0.0) { return; }
+  var oldBits: u32 = atomicLoad(&globalXZSum[2u]);
+  loop {
+    let newBits: u32 = bitcast<u32>(bitcast<f32>(oldBits) + val);
+    let res = atomicCompareExchangeWeak(&globalXZSum[2u], oldBits, newBits);
+    if (res.exchanged) { break; }
+    oldBits = res.old_value;
+  }
+}
+
+fn addGrad(idx: u32, val: f32) {
+  if (val == 0.0) { return; }
+  var oldBits: u32 = atomicLoad(&gradAtomic[idx]);
+  loop {
+    let newBits: u32 = bitcast<u32>(bitcast<f32>(oldBits) + val);
+    let res = atomicCompareExchangeWeak(&gradAtomic[idx], oldBits, newBits);
+    if (res.exchanged) { break; }
+    oldBits = res.old_value;
+  }
+}
+
+@compute @workgroup_size(${WORKGROUP_SIZE})
+fn csBoLevelAccum(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let k = gid.x;
+  if (k >= u.numBoLevelY || u.kBoLevelY <= 0.0) { return; }
+  let yOff = boLevelIdx[k] * 3u + 1u;
+  addBoDySum(pos[yOff] - posInit[yOff]);
+}
+
+@compute @workgroup_size(${WORKGROUP_SIZE})
+fn csBoLevelScatter(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let k = gid.x;
+  if (k >= u.numBoLevelY || u.kBoLevelY <= 0.0) { return; }
+  let yOff = boLevelIdx[k] * 3u + 1u;
+  let meanDy = bitcast<f32>(atomicLoad(&globalXZSum[2u])) / f32(u.numBoLevelY);
+  let rDy = (pos[yOff] - posInit[yOff]) - meanDy;
+  addGrad(yOff, u.invR * u.kBoLevelY * rDy);
+}
+`;
+
 const WGSL_ADAM = /* wgsl */ `
 ${STEP_UNIFORM_WGSL}
 @group(0) @binding(0) var<uniform> u: StepUniform;
@@ -917,6 +967,8 @@ interface CompiledGpuPipelines {
   borAccumLast: GPUComputePipelineLike;
   borScatterFirst: GPUComputePipelineLike;
   borScatterLast: GPUComputePipelineLike;
+  boLevelAccum: GPUComputePipelineLike;
+  boLevelScatter: GPUComputePipelineLike;
   adam: GPUComputePipelineLike;
 }
 
@@ -994,6 +1046,11 @@ function buildPipelines(device: GPUDeviceLike): CompiledGpuPipelines {
       "csBorScatterLast",
     ],
   );
+  const [boLevelAccum, boLevelScatter] = makeGroup(
+    WGSL_BO_LEVEL,
+    [ro(0), ro(1), ro(2), rw(3), rw(4)],
+    ["csBoLevelAccum", "csBoLevelScatter"],
+  );
   const [adam] = makeGroup(WGSL_ADAM, [rw(0), ro(1), rw(2), rw(3)], ["csAdam"]);
 
   return {
@@ -1022,6 +1079,8 @@ function buildPipelines(device: GPUDeviceLike): CompiledGpuPipelines {
     borAccumLast,
     borScatterFirst,
     borScatterLast,
+    boLevelAccum,
+    boLevelScatter,
     adam,
   };
 }
@@ -1061,7 +1120,7 @@ function writeStepUniform(
 
   u32View[o + 16] = problem.borFirstPt.length;
   u32View[o + 17] = problem.borLastPt.length;
-  u32View[o + 18] = 0;
+  u32View[o + 18] = problem.bindOffLevelYIdx.length;
   u32View[o + 19] = 0;
 
   f32View[o + 20] = problem.r0;
@@ -1091,7 +1150,7 @@ function writeStepUniform(
 
   f32View[o + 40] = invBias1;
   f32View[o + 41] = invBias2;
-  f32View[o + 42] = 0;
+  f32View[o + 42] = cfg.kBoLevelY;
   f32View[o + 43] = 0;
 }
 
@@ -1282,6 +1341,9 @@ export class WebGpuSolver implements PhysicsSolverBackend {
       const borCountsBuf = track(
         createStorageBuffer(device, packInterleavedF32(problem.borFirstCounts, problem.borLastCounts), 16),
       );
+      const boLevelIdxBuf = track(
+        createStorageBuffer(device, new Uint32Array(problem.bindOffLevelYIdx), 16),
+      );
 
       // Static bind groups
       const clearBG = device.createBindGroup({
@@ -1366,6 +1428,16 @@ export class WebGpuSolver implements PhysicsSolverBackend {
           { binding: 6, resource: { buffer: gradAtomicBuf } },
         ],
       });
+      const boLevelBG = device.createBindGroup({
+        layout: pipes.boLevelAccum.getBindGroupLayout(1),
+        entries: [
+          { binding: 0, resource: { buffer: posBuf } },
+          { binding: 1, resource: { buffer: posInitBuf } },
+          { binding: 2, resource: { buffer: boLevelIdxBuf } },
+          { binding: 3, resource: { buffer: globalXZBuf } },
+          { binding: 4, resource: { buffer: gradAtomicBuf } },
+        ],
+      });
       const adamBG = device.createBindGroup({
         layout: pipes.adam.getBindGroupLayout(1),
         entries: [
@@ -1402,7 +1474,7 @@ export class WebGpuSolver implements PhysicsSolverBackend {
         problem.numPlainCells,
         problem.numRollCells * 4,
         problem.numBorRows * 2,
-        2,
+        3,
       );
 
       const beta1 = 0.8;
@@ -1641,6 +1713,16 @@ export class WebGpuSolver implements PhysicsSolverBackend {
                 pass.dispatchWorkgroups(dispatchCount(problem.borLastPt.length));
               }
             }
+          }
+
+          // Translation-invariant bind-off Y-leveling (flat & circular)
+          if (problem.bindOffLevelYIdx.length > 0 && cfg.kBoLevelY > 0) {
+            pass.setBindGroup(0, uniformBG, dynOff);
+            pass.setBindGroup(1, boLevelBG);
+            pass.setPipeline(pipes.boLevelAccum);
+            pass.dispatchWorkgroups(dispatchCount(problem.bindOffLevelYIdx.length));
+            pass.setPipeline(pipes.boLevelScatter);
+            pass.dispatchWorkgroups(dispatchCount(problem.bindOffLevelYIdx.length));
           }
 
           // Adam step + displacement cap

@@ -2192,18 +2192,25 @@ function setActiveSwatchView(view) {
   $("swatchPlaceholder").hidden = showMedia || showGlb;
 }
 
+function withCacheBuster(url, token) {
+  if (!url) return "";
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}t=${encodeURIComponent(String(token))}`;
+}
+
 function renderSwatchResult(result) {
   state.lastSwatchResult = result;
-  const bust = `?t=${Date.now()}`;
-  if (result.front_url) $("swatchFrontImg").src = `${result.front_url}${bust}`;
+  const ts = Date.now();
+  if (result.front_url) $("swatchFrontImg").src = withCacheBuster(result.front_url, ts);
   else $("swatchFrontImg").removeAttribute("src");
-  if (result.angled_url) $("swatchAngledImg").src = `${result.angled_url}${bust}`;
+  if (result.angled_url) $("swatchAngledImg").src = withCacheBuster(result.angled_url, ts);
   else $("swatchAngledImg").removeAttribute("src");
-  if (result.back_url) $("swatchBackImg").src = `${result.back_url}${bust}`;
+  if (result.back_url) $("swatchBackImg").src = withCacheBuster(result.back_url, ts);
   else $("swatchBackImg").removeAttribute("src");
-  if (result.top_url) $("swatchTopImg").src = `${result.top_url}${bust}`;
+  if (result.top_url) $("swatchTopImg").src = withCacheBuster(result.top_url, ts);
   else $("swatchTopImg").removeAttribute("src");
-  if (result.glb_url) $("swatchModelViewer").setAttribute("src", `${result.glb_url}${bust}`);
+  if (result.glb_url) $("swatchModelViewer").setAttribute("src", withCacheBuster(result.glb_url, ts));
+  else $("swatchModelViewer").removeAttribute("src");
 
   updateYarnViewerLabels(result);
   setActiveSwatchView(state.activeView);

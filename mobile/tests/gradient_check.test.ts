@@ -295,7 +295,41 @@ describe("Analytical Gradient Central-Difference Verification (Float64 & Float32
     const problem = compileRelaxationProblem(res, wool);
     expect(problem.tetherA.length).toBeGreaterThan(0);
     expect(problem.freeSelvedgeIdx.length).toBeGreaterThan(0);
+    expect(problem.bindOffLevelYIdx.length).toBeGreaterThan(0);
     expect(problem.globalCenterWeightX).toBeGreaterThan(0);
+
+    // Verify bind_off Y-leveling has zero net Y force (translation-invariant vertical shift)
+    const boOnlyProb = compileRelaxationProblem(res, wool, {
+      config: { kEdgeInterlock: 0, kEdgeY: 0, kEdgeZ: 0, kBlockMatZ: 0, kSameStitchZ: 0, kStitchRollZ: 0 },
+    });
+    const posBo = perturbPositions(boOnlyProb.posInit, 0.28 * boOnlyProb.r0, 202);
+    const posBoShift = new Float64Array(posBo);
+    for (let k = 0; k < boOnlyProb.bindOffLevelYIdx.length; k++) {
+      posBoShift[boOnlyProb.bindOffLevelYIdx[k] * 3 + 1] += 4.5;
+    }
+    const wsBo = new EnergyWorkspace(boOnlyProb);
+    const gradBo = new Float64Array(posBo.length);
+    const e1: EnergyBreakdown = { total: 0, stretch: 0, bend: 0, contact: 0, bound: 0 };
+    const e2: EnergyBreakdown = { total: 0, stretch: 0, bend: 0, contact: 0, bound: 0 };
+    const emptyPairs = new Int32Array(0);
+    evaluateEnergyAndGradient(boOnlyProb, posBo, gradBo, emptyPairs, emptyPairs, 0, 1.0, wsBo, e1, {
+      stretch: false,
+      bend: false,
+      contact: false,
+      bound: true,
+    });
+    evaluateEnergyAndGradient(boOnlyProb, posBoShift, null, emptyPairs, emptyPairs, 0, 1.0, wsBo, e2, {
+      stretch: false,
+      bend: false,
+      contact: false,
+      bound: true,
+    });
+    expect(Math.abs(e1.bound - e2.bound)).toBeLessThan(1e-9);
+    let netBoGradY = 0;
+    for (let k = 0; k < boOnlyProb.bindOffLevelYIdx.length; k++) {
+      netBoGradY += gradBo[boOnlyProb.bindOffLevelYIdx[k] * 3 + 1];
+    }
+    expect(Math.abs(netBoGradY)).toBeLessThan(1e-10);
 
     const pos64 = perturbPositions(problem.posInit, 0.28 * problem.r0, 202);
     for (const mask of [

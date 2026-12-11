@@ -1,6 +1,7 @@
 """Yarn-level physical relaxation solver, resampler, and cache serialization."""
 
 from keito.solver.cache import (
+    SIMULATION_CACHE_VERSION,
     BobbleMarkerSchema,
     RelaxedPatchCache,
     build_relaxed_cache,
@@ -20,6 +21,7 @@ from keito.solver.resample import (
 )
 
 __all__ = [
+    "SIMULATION_CACHE_VERSION",
     "BobbleMarkerSchema",
     "RelaxationMetrics",
     "RelaxationResult",

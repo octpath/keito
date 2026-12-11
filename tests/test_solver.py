@@ -582,8 +582,12 @@ class TestRelaxationPhysicsAndInterlock:
         f_info = f_res.resampled
         assert np.all(np.isfinite(f_pts))
         assert f_res.metrics.final_min_dist_r >= 0.95
-        # Must stay flat (no stockinette edge curl collapse)
-        assert f_res.metrics.core_z_thickness_relaxed_mm < 4.5 * r0
+        # Must stay flat (no stockinette edge curl collapse; PSSO braided chain adds ~1r relief)
+        stitch_mask = np.array([k == "stitch" for k in f_info.point_kind])
+        stitch_z_span = float(np.max(f_pts[stitch_mask, 2]) - np.min(f_pts[stitch_mask, 2]))
+        assert stitch_z_span < 4.5 * r0
+        assert f_res.metrics.core_z_std_relaxed_mm < 1.3 * r0
+        assert f_res.metrics.core_z_thickness_relaxed_mm < 5.5 * r0
 
         # Cast-on & bind-off stay tightly coupled to Row 1 and Row 12 (zero detachment)
         co_idx = np.array([k == "cast_on" for k in f_info.point_kind])
@@ -617,6 +621,87 @@ class TestRelaxationPhysicsAndInterlock:
             assert abs(y_c1 - y_cw) < 0.25 * c_info.pitch_y, (
                 f"Circular {kind_check} rim step: |y(c1)-y(c28)|={abs(y_c1 - y_cw):.2f}mm"
             )
+
+    def test_alternating_kp_bulky_bind_off_continuity_and_clearance(self) -> None:
+        """Alternating k/p PSSO 2-legged bind-off on bulky yarn must maintain clean initial
+        clearances (>= 0.50 r0) against both Row H and self-links, converge with zero penetration
+        (>= 1.05 r0), keep the horizontal braid balanced in Z, and match swatch width.
+        """
+        import torch
+
+        from keito.solver.relax import _closest_segment_params
+
+        bulky = load_yarn_file(REPO_ROOT / "examples" / "yarns" / "undyed_heather_bulky.yaml")
+        seed_patch = parse_patch_file(REPO_ROOT / "examples" / "patches" / "seed_swatch_10x10.csv")
+        cfg = SolverConfig(device="auto", iterations=220)
+        _, res = relax_patch(seed_patch, bulky, solver_config=cfg)
+        rs = res.resampled
+        r0 = bulky.thickness.radius_mm
+
+        bo_segs = [
+            i
+            for i in range(rs.num_points - 1)
+            if rs.point_kind[i] == "bind_off" or rs.point_kind[i + 1] == "bind_off"
+        ]
+        r_top_segs = [
+            i
+            for i in range(rs.num_points - 1)
+            if rs.patch_row[i] == seed_patch.num_rows and rs.point_kind[i] == "stitch"
+        ]
+        arc_mid = 0.5 * (rs.arc_lengths[:-1] + rs.arc_lengths[1:])
+        excl = cfg.exclusion_arc_scale * r0
+
+        def min_seg_dist_r(pts: np.ndarray, sa: list[int], sb: list[int], same: bool) -> float:
+            pair_a, pair_b = [], []
+            for idx_a, a in enumerate(sa):
+                for b in sb[(idx_a + 1 if same else 0) :]:
+                    if abs(arc_mid[a] - arc_mid[b]) >= excl:
+                        pair_a.append(a)
+                        pair_b.append(b)
+            ta = torch.tensor(pair_a, dtype=torch.long)
+            tb = torch.tensor(pair_b, dtype=torch.long)
+            pt = torch.tensor(pts, dtype=torch.float32)
+            p0, p1 = pt[ta], pt[ta + 1]
+            q0, q1 = pt[tb], pt[tb + 1]
+            s_p, t_p = _closest_segment_params(p0, p1, q0, q1)
+            diff = (p0 + s_p.unsqueeze(-1) * (p1 - p0)) - (q0 + t_p.unsqueeze(-1) * (q1 - q0))
+            return float(torch.min(torch.linalg.norm(diff, dim=-1)).item()) / r0
+
+        # 1. Clean initial clearances (zero piercing against Row H or adjacent PSSO links)
+        init_bo_rH = min_seg_dist_r(rs.points, bo_segs, r_top_segs, same=False)
+        init_bo_bo = min_seg_dist_r(rs.points, bo_segs, bo_segs, same=True)
+        assert init_bo_rH >= 0.50, f"Initial bind_off vs Row H piercing: {init_bo_rH:.3f}r"
+        assert init_bo_bo >= 0.50, f"Initial bind_off self-piercing: {init_bo_bo:.3f}r"
+
+        # 2. After relaxation: finite and non-penetrating (>= 1.05 r0)
+        rel_pts = res.relaxed_points
+        assert np.all(np.isfinite(rel_pts))
+        rel_bo_rH = min_seg_dist_r(rel_pts, bo_segs, r_top_segs, same=False)
+        rel_bo_bo = min_seg_dist_r(rel_pts, bo_segs, bo_segs, same=True)
+        assert rel_bo_rH >= 1.05, f"Relaxed bind_off vs Row H clearance: {rel_bo_rH:.3f}r"
+        assert rel_bo_bo >= 1.05, f"Relaxed bind_off self clearance: {rel_bo_bo:.3f}r"
+
+        # 3. Balanced top horizontal braid across k/p columns and accurate swatch width match
+        bo_mask = np.array([k == "bind_off" for k in rs.point_kind])
+        bo_y_med = float(np.median(rel_pts[bo_mask, 1]))
+        top_braid = bo_mask & (rel_pts[:, 1] >= bo_y_med)
+        col_mean_z = [
+            float(np.mean(rel_pts[top_braid & (rs.patch_col == c), 2]))
+            for c in range(1, seed_patch.num_cols + 1)
+            if np.any(top_braid & (rs.patch_col == c))
+        ]
+        assert float(np.std(col_mean_z)) < 0.30 * r0, (
+            f"bind_off top braid Z split across k/p columns: std_z={np.std(col_mean_z) / r0:.3f}r"
+        )
+        mid_mask = np.array(
+            [
+                k == "stitch" and 4 <= r <= 7
+                for k, r in zip(rs.point_kind, rs.patch_row, strict=True)
+            ]
+        )
+        bo_w = float(np.max(rel_pts[bo_mask, 0]) - np.min(rel_pts[bo_mask, 0]))
+        mid_w = float(np.max(rel_pts[mid_mask, 0]) - np.min(rel_pts[mid_mask, 0]))
+        assert 0.95 <= bo_w / mid_w <= 1.05, f"bind_off width distortion: {bo_w / mid_w:.3f}"
 
     def test_relaxed_knit_has_upright_v_shape_interlock_and_no_shingling(self, aran_yarn) -> None:
         """Verify relaxed knit stitches stay upright V (width_upper > width_lower), centered on

@@ -16,6 +16,10 @@ from keito.solver.relax import RelaxationMetrics, RelaxationResult, SolverConfig
 from keito.solver.resample import compute_slub_radii
 from keito.topology.builder import BobbleMarker, TopologyConfig
 
+# Bump whenever stitch topology, resampling rest-length rules, or relaxation physics change so
+# stale disk caches from earlier engine revisions are never reused for unchanged CSV/YAML inputs.
+SIMULATION_CACHE_VERSION = 3
+
 
 def compute_visible_arc_lengths_mm(
     points_mm: np.ndarray,
@@ -55,6 +59,7 @@ class RelaxedPatchCache(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     schema_version: Literal[1] = 1
+    cache_version: int = 1
     simulation_cache_key: str
     yarn_physics_cache_key: str
 
@@ -171,6 +176,7 @@ def compute_simulation_cache_key(
     sol_dict.pop("device", None)
 
     payload = {
+        "cache_version": SIMULATION_CACHE_VERSION,
         "patch_rows": patch.model_dump(mode="json")["rows"],
         "knitting_mode": patch.knitting_mode,
         "bottom_edge": patch.bottom_edge,
@@ -220,6 +226,7 @@ def build_relaxed_cache(
         )
 
     return RelaxedPatchCache(
+        cache_version=SIMULATION_CACHE_VERSION,
         simulation_cache_key=sim_key,
         yarn_physics_cache_key=yarn.physics_cache_key(),
         patch_name=res.patch_name,

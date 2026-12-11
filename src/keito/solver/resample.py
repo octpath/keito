@@ -313,8 +313,8 @@ def resample_topology(
         elif g_kind == "cast_on_join":
             rest_lengths[seg_idx] = max(0.18 * r0, 0.98 * l_init)
         elif g_kind == "bind_off":
-            # Crisp horizontal `< < <` chain bind-off matching local stitch gauge width.
-            rest_lengths[seg_idx] = max(0.18 * r0, 0.94 * l_init)
+            # Crisp 2-legged PSSO horizontal chain matching local stitch gauge width (no flare).
+            rest_lengths[seg_idx] = max(0.18 * r0, 0.88 * l_init)
         elif g_kind == "crown_gather":
             # Drawstring is already generated at compact `r_apex`; mild tension keeps it snug
             # without collapsing into an interior yarn ball.

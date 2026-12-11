@@ -63,6 +63,10 @@ export interface CompiledRelaxationProblem {
   // Flat free selvedge Z=0 anchors: 0.5 * invR * (0.65 * kBlockMatZ) * z^2
   readonly freeSelvedgeIdx: Int32Array;
 
+  // Translation-invariant bind-off Y-leveling (flat & circular):
+  // 0.5 * invR * kBoLevelY * sum_i ((dy_i - mean(dy_bo))^2)  (net Y force === 0)
+  readonly bindOffLevelYIdx: Int32Array;
+
   // Circular ring tangential & radial anchors (circ_pin + circ_cast_on):
   // 0.5 * invR * (wTang * (dx*tx + dz*tz)^2 + wRad * (sqrt(x^2 + z^2 + 1e-8) - r0_i)^2)
   readonly circRingIdx: Int32Array;
@@ -397,6 +401,7 @@ export function compileRelaxationProblem(
   let numBorRows = 0;
 
   const freeSelvedgeList: number[] = [];
+  const bindOffLevelYList: number[] = [];
 
   let globalCenterWeightX = 0.0;
   let globalCenterWeightZ = 0.0;
@@ -681,6 +686,13 @@ export function compileRelaxationProblem(
         }
       }
 
+      let rXySumBo = 0;
+      for (let s = 0; s < m; s++) rXySumBo += segColRadiiXy[s];
+      const rXyMeanBo = m > 0 ? rXySumBo / m : r0;
+      const dCoreXyBo = 2.0 * cfg.coreCompression * cfg.betaEnd * rXyMeanBo;
+      const boInterlockMin = Math.max(1.12 * r0, 0.88 * dCoreXyBo);
+      const boInterlockMax = 1.85 * r0;
+
       const sortedBoCols = Array.from(boByCol.keys()).sort((a, b) => a - b);
       for (const colK of sortedBoCols) {
         const boPts = boByCol.get(colK)!;
@@ -688,31 +700,56 @@ export function compileRelaxationProblem(
         if (!topPts || topPts.length === 0) continue;
         const loT = Math.floor(topPts.length / 4);
         const hiT = Math.max(loT + 1, Math.floor((3 * topPts.length) / 4));
-        const boEye = boPts[Math.min(boPts.length - 1, Math.max(0, Math.floor(boPts.length / 5)))];
-        let bestIdx = topPts[loT];
-        let bestD = Infinity;
-        for (let k = loT; k < hiT; k++) {
-          const d = dist3(resampled.points, topPts[k], boEye);
-          if (d < bestD) {
-            bestD = d;
-            bestIdx = topPts[k];
+        let cAnchor = topPts[loT];
+        let bestY = resampled.points[cAnchor * 3 + 1];
+        for (let k = loT + 1; k < hiT; k++) {
+          const yk = resampled.points[topPts[k] * 3 + 1];
+          if (yk > bestY) {
+            bestY = yk;
+            cAnchor = topPts[k];
           }
         }
-        tetherAList.push(bestIdx);
-        tetherBList.push(boEye);
-        tetherDistList.push(clamp(bestD, 0.85 * r0, 1.85 * r0));
+        const nBoK = boPts.length;
+        const inEnd = Math.max(1, Math.floor(nBoK / 3));
+        const outStart = Math.min(nBoK - 1, Math.floor((2 * nBoK) / 3));
+        let boIn = boPts[0];
+        let bestInD = dist3(resampled.points, boIn, cAnchor);
+        for (let k = 1; k < inEnd; k++) {
+          const d = dist3(resampled.points, boPts[k], cAnchor);
+          if (d < bestInD) {
+            bestInD = d;
+            boIn = boPts[k];
+          }
+        }
+        let boOut = boPts[outStart];
+        let bestOutD = dist3(resampled.points, boOut, cAnchor);
+        for (let k = outStart + 1; k < nBoK; k++) {
+          const d = dist3(resampled.points, boPts[k], cAnchor);
+          if (d < bestOutD) {
+            bestOutD = d;
+            boOut = boPts[k];
+          }
+        }
+        tetherAList.push(cAnchor);
+        tetherBList.push(boIn);
+        tetherDistList.push(clamp(bestInD, boInterlockMin, boInterlockMax));
+        tetherKList.push(cfg.kEdgeInterlock);
+
+        tetherAList.push(cAnchor);
+        tetherBList.push(boOut);
+        tetherDistList.push(clamp(bestOutD, boInterlockMin, boInterlockMax));
         tetherKList.push(cfg.kEdgeInterlock);
       }
 
-      if (isCircular && boAllIdx.length > 0) {
+      if (boAllIdx.length > 0) {
         for (const idx of boAllIdx) {
-          diagWY[idx] += 0.45 * cfg.kPinY;
+          bindOffLevelYList.push(idx);
         }
-        if (boAllIdx.length >= 2) {
+        if (isCircular && boAllIdx.length >= 2) {
           const dClose = dist3(resampled.points, boAllIdx[boAllIdx.length - 1], boAllIdx[0]);
           ringClosureAList.push(boAllIdx[0]);
           ringClosureBList.push(boAllIdx[boAllIdx.length - 1]);
-          ringClosureLenList.push(Math.max(0.30 * r0, 0.94 * dClose));
+          ringClosureLenList.push(Math.max(1.05 * r0, 0.94 * dClose));
         }
       }
     }
@@ -722,8 +759,10 @@ export function compileRelaxationProblem(
       for (let i = 0; i < n; i++) {
         const pk = resampled.pointKind[i];
         if (pk === "cast_on" || pk === "cast_on_join" || pk === "bind_off") {
-          diagWY[i] += cfg.kEdgeY;
-          diagWZ[i] += cfg.kEdgeZ;
+          if (pk !== "bind_off") {
+            diagWY[i] += cfg.kEdgeY;
+          }
+          diagWZ[i] += (pk === "bind_off" ? 0.35 : 1.0) * cfg.kEdgeZ;
           anyFinished = true;
         }
         if (pk === "selvedge" && resampled.isPinned[i] === 0) {
@@ -942,6 +981,7 @@ export function compileRelaxationProblem(
     anchorWeights: Float32Array.from(anchorWList),
 
     freeSelvedgeIdx: Int32Array.from(freeSelvedgeList),
+    bindOffLevelYIdx: Int32Array.from(bindOffLevelYList),
 
     circRingIdx: Int32Array.from(circRingIdxList),
     circRingTangent,
@@ -1018,7 +1058,7 @@ export function computePhysicsCacheKey(
     .join("\n");
 
   const payload = [
-    "v2",
+    "v4",
     patch.knittingMode,
     patch.bottomEdge,
     patch.topEdge,

@@ -191,7 +191,11 @@ def create_app(
             media_type = "image/webp"
         else:
             media_type, _ = mimetypes.guess_type(str(candidate))
-        return FileResponse(candidate, media_type=media_type)
+        return FileResponse(
+            candidate,
+            media_type=media_type,
+            headers={"Cache-Control": "no-store, max-age=0"},
+        )
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
