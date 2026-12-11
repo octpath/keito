@@ -204,10 +204,13 @@ describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
     let crownCnt = 0;
     let coMinY = Infinity;
     let coMaxY = -Infinity;
+    const coColYSum = new Map<number, number>();
+    const coColYCnt = new Map<number, number>();
 
     for (let i = 0; i < prep.resampled.numPoints; i++) {
       const pk = prep.resampled.pointKind[i];
       const pr = prep.resampled.patchRow[i];
+      const pc = prep.resampled.patchCol[i];
       const r = Math.hypot(res.positions[i * 3], res.positions[i * 3 + 2]);
       const y = res.positions[i * 3 + 1];
 
@@ -222,6 +225,10 @@ describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
       if (pk === "cast_on") {
         if (y < coMinY) coMinY = y;
         if (y > coMaxY) coMaxY = y;
+        if (pc > 0) {
+          coColYSum.set(pc, (coColYSum.get(pc) ?? 0) + y);
+          coColYCnt.set(pc, (coColYCnt.get(pc) ?? 0) + 1);
+        }
       }
     }
 
@@ -229,8 +236,12 @@ describe("Phase M2 Physics Relaxation Convergence & Cache Verification", () => {
     const crownR = crownRSum / Math.max(1, crownCnt);
     // Crown closes tightly to < 25% of body radius!
     expect(crownR).toBeLessThan(0.25 * bodyR);
-    // Bottom cast-on rim stays horizontal (no 1-course helical BOR cliff!)
-    expect(coMaxY - coMinY).toBeLessThan(0.85 * prep.resampled.pitchY);
+    // Bottom cast-on rim stays strictly horizontal around 360° (no 1-course helical BOR cliff!)
+    const colMeanYs = Array.from(coColYSum.keys()).map(
+      (c) => coColYSum.get(c)! / coColYCnt.get(c)!,
+    );
+    expect(Math.max(...colMeanYs) - Math.min(...colMeanYs)).toBeLessThan(0.25 * prep.resampled.pitchY);
+    expect(coMaxY - coMinY).toBeLessThan(1.10 * prep.resampled.pitchY);
   }, 30_000);
 
   it("converges alternating k/p bulky PSSO bind_off cleanly without piercing or width distortion", async () => {

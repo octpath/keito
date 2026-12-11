@@ -1151,33 +1151,43 @@ export function generateShapedOrCircularTopology(
     if (row0Nodes.length === 0) return [];
     const coPts: PointRecord[] = [];
     const coLtr = isCircular;
+    const d = coLtr ? 1.0 : -1.0;
     const orderedCo = coLtr ? row0Nodes : [...row0Nodes].reverse();
+    const nCoStitches = orderedCo.length;
+    const vCo = -0.40;
+    const nCo = 0.88 * depthZ;
 
-    for (let stepCo = 0; stepCo < orderedCo.length; stepCo++) {
+    for (let stepCo = 0; stepCo < nCoStitches; stepCo++) {
       const node = orderedCo[stepCo];
       const u = node.u;
       const du = node.duUnit;
       const s = stitchSign(node.stitch);
+      const isFirstFlat = !coLtr && stepCo === 0;
+      const isLastFlat = !coLtr && stepCo === nCoStitches - 1;
+
+      const entryU = u - (isFirstFlat ? 0.30 : 0.44) * d * du;
+      const entryV = isFirstFlat ? -0.38 : vCo;
+      const entryN = isFirstFlat ? 0.62 * depthZ : nCo;
+      const shOut = isLastFlat ? 0.29 : 0.31;
+
       const unitSpecs: Array<[number, number, number]> = [
-        [u - 0.45 * du, -0.44, +0.40 * s * depthZ],
-        [u - 0.25 * du, -0.22, +0.90 * s * depthZ],
-        [u - 0.23 * du, +0.06, -0.65 * s * depthZ],
-        [u, +0.14, -0.95 * s * depthZ],
-        [u + 0.23 * du, +0.06, -0.65 * s * depthZ],
-        [u + 0.25 * du, -0.22, +0.90 * s * depthZ],
-        [u + 0.45 * du, -0.44, -0.40 * s * depthZ],
+        [entryU, entryV, entryN],
+        [u + 0.18 * d * du, vCo, nCo],
+        [u + shOut * d * du, -0.14, +0.85 * s * depthZ],
+        [u + 0.28 * d * du, +0.10, -0.85 * s * depthZ],
+        [u, +0.18, -0.95 * s * depthZ],
+        [u - 0.28 * d * du, +0.10, -0.85 * s * depthZ],
+        [u - 0.31 * d * du, -0.14, +0.85 * s * depthZ],
+        [u - 0.18 * d * du, vCo, -nCo],
       ];
-      let finalSpecs = unitSpecs;
-      if (!coLtr) {
-        unitSpecs.reverse();
-        if (stepCo === 0) {
-          finalSpecs = [
-            [u + 0.38 * du, -0.22, +0.65 * s * depthZ],
-            ...unitSpecs.slice(2),
-          ];
-        }
+      if (isLastFlat) {
+        unitSpecs.push([u + 0.26 * d * du, vCo, -0.85 * depthZ]);
+      } else {
+        unitSpecs.push([u + 0.26 * d * du, vCo, -nCo]);
+        unitSpecs.push([u + 0.42 * d * du, vCo - 0.05, 0.0]);
       }
-      for (const [uV, vV, nV] of finalSpecs) {
+
+      for (const [uV, vV, nV] of unitSpecs) {
         const [cx, cy, cz] = mapper.toXyz(uV, vV, nV);
         coPts.push({
           x: cx,
@@ -1200,7 +1210,7 @@ export function generateShapedOrCircularTopology(
     const firstNode = row0Nodes[0];
     const s0 = stitchSign(firstNode.stitch);
     if (isCircular) {
-      const [jx, jy, jz] = mapper.toXyz(Math.PI, -0.30, -1.35 * depthZ);
+      const [jx, jy, jz] = mapper.toXyz(Math.PI, -0.26, -1.25 * depthZ);
       coPts.push({
         x: jx,
         y: jy,
@@ -1217,10 +1227,11 @@ export function generateShapedOrCircularTopology(
         cableDirection: null,
       });
     } else {
+      const joinN = s0 > 0.0 ? -0.90 * depthZ : -0.35 * depthZ;
       const [tx, ty, tz] = mapper.toXyz(
-        firstNode.u - 0.40 * firstNode.duUnit,
-        -0.28,
-        -0.55 * s0 * depthZ,
+        firstNode.u - 0.41 * firstNode.duUnit,
+        -0.33,
+        joinN,
       );
       coPts.push({
         x: tx,

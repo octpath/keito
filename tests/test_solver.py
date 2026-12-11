@@ -703,6 +703,52 @@ class TestRelaxationPhysicsAndInterlock:
         mid_w = float(np.max(rel_pts[mid_mask, 0]) - np.min(rel_pts[mid_mask, 0]))
         assert 0.95 <= bo_w / mid_w <= 1.05, f"bind_off width distortion: {bo_w / mid_w:.3f}"
 
+        # 4. Long-Tail cast-on: clean initial/relaxed clearances, s-independent horizontal bottom
+        # cord (zero k/p Z drop-out), and rectangular width match.
+        co_segs = [
+            i
+            for i in range(rs.num_points - 1)
+            if rs.point_kind[i] in ("cast_on", "cast_on_join")
+            or rs.point_kind[i + 1] in ("cast_on", "cast_on_join")
+        ]
+        r1_segs = [
+            i
+            for i in range(rs.num_points - 1)
+            if rs.patch_row[i] == 1 and rs.point_kind[i] == "stitch"
+        ]
+        init_co_r1 = min_seg_dist_r(rs.points, co_segs, r1_segs, same=False)
+        init_co_co = min_seg_dist_r(rs.points, co_segs, co_segs, same=True)
+        assert init_co_r1 >= 0.50, f"Initial cast_on vs Row 1 clearance: {init_co_r1:.3f}r"
+        assert init_co_co >= 0.50, f"Initial cast_on self clearance: {init_co_co:.3f}r"
+
+        rel_co_r1 = min_seg_dist_r(rel_pts, co_segs, r1_segs, same=False)
+        rel_co_co = min_seg_dist_r(rel_pts, co_segs, co_segs, same=True)
+        assert rel_co_r1 >= 1.05, f"Relaxed cast_on vs Row 1 clearance: {rel_co_r1:.3f}r"
+        assert rel_co_co >= 1.05, f"Relaxed cast_on self clearance: {rel_co_co:.3f}r"
+
+        co_mask = np.array([k == "cast_on" for k in rs.point_kind])
+        co_y_q35 = float(np.quantile(rel_pts[co_mask, 1], 0.35))
+        bot_cord = co_mask & (rel_pts[:, 1] <= co_y_q35)
+        co_col_mean_z = [
+            float(np.mean(rel_pts[bot_cord & (rs.patch_col == c), 2]))
+            for c in range(1, seed_patch.num_cols + 1)
+            if np.any(bot_cord & (rs.patch_col == c))
+        ]
+        co_col_max_z = [
+            float(np.max(rel_pts[bot_cord & (rs.patch_col == c), 2]))
+            for c in range(1, seed_patch.num_cols + 1)
+            if np.any(bot_cord & (rs.patch_col == c))
+        ]
+        assert min(co_col_max_z) > 0.50 * r0, (
+            f"cast_on front cord missing under purl: min_max_z={min(co_col_max_z) / r0:.3f}r"
+        )
+        assert float(np.std(co_col_mean_z)) < 0.35 * r0, (
+            f"cast_on bottom cord Z split across k/p: std_z={np.std(co_col_mean_z) / r0:.3f}r"
+        )
+        co_all_mask = np.array([k in ("cast_on", "cast_on_join") for k in rs.point_kind])
+        co_w = float(np.max(rel_pts[co_all_mask, 0]) - np.min(rel_pts[co_all_mask, 0]))
+        assert 0.95 <= co_w / mid_w <= 1.05, f"cast_on width distortion: {co_w / mid_w:.3f}"
+
     def test_relaxed_knit_has_upright_v_shape_interlock_and_no_shingling(self, aran_yarn) -> None:
         """Verify relaxed knit stitches stay upright V (width_upper > width_lower), centered on
         column c, interlocked (row r crown behind row r+1 root), and symmetric without shingling.

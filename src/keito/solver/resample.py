@@ -308,10 +308,10 @@ def resample_topology(
             target_float = 0.92 * topology.pitch_x
             rest_lengths[seg_idx] = max(0.15 * r0, l_init * (target_float / g_tot))
         elif g_kind == "cast_on":
-            # Braided foundation cord calibrated to track body width cleanly (no flare or pinch).
-            rest_lengths[seg_idx] = max(0.18 * r0, 0.94 * l_init)
+            # Long-Tail foundation braid calibrated to track body width cleanly (no flare or pinch).
+            rest_lengths[seg_idx] = max(0.18 * r0, 0.965 * l_init)
         elif g_kind == "cast_on_join":
-            rest_lengths[seg_idx] = max(0.18 * r0, 0.92 * l_init)
+            rest_lengths[seg_idx] = max(0.18 * r0, 0.88 * l_init)
         elif g_kind == "bind_off":
             # 2-legged PSSO horizontal chain calibrated to track body width without flare or pinch.
             rest_lengths[seg_idx] = max(0.18 * r0, 1.00 * l_init)

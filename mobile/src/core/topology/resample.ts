@@ -381,9 +381,9 @@ export function resampleTopology(
       const targetFloat = 0.92 * topology.pitchX;
       restLengths[i] = Math.max(0.15 * r0, lInit * (targetFloat / gTot));
     } else if (gKind === "cast_on") {
-      restLengths[i] = Math.max(0.18 * r0, 0.94 * lInit);
+      restLengths[i] = Math.max(0.18 * r0, 0.965 * lInit);
     } else if (gKind === "cast_on_join") {
-      restLengths[i] = Math.max(0.18 * r0, 0.92 * lInit);
+      restLengths[i] = Math.max(0.18 * r0, 0.88 * lInit);
     } else if (gKind === "bind_off") {
       restLengths[i] = Math.max(0.18 * r0, 1.00 * lInit);
     } else if (gKind === "crown_gather") {

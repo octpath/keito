@@ -1171,42 +1171,64 @@ def generate_shaped_or_circular_topology(
         return out_f
 
     def _emit_cast_on_edge(row0_nodes: list[_LiveNode]) -> list[_PointRecord]:
-        """Generate visible Long-Tail Cast-On foundation braid interlocked with Row 1 roots."""
+        """Generate continuous horizontal Long-Tail Cast-On foundation braid interlocked with Row 1.
+
+        Design invariants:
+        - Bottom horizontal foundation cord (`v_co = -0.40`, front `+n_co` / back `-n_co`) is
+          centered strictly at `n = 0` and 100% independent of Row 1's `k`/`p` sign `s`, so the
+          front/back cast-on cord never flips in Z or drops out beneath purl columns and never
+          forms dangling vertical `∪ ∪ ∪` scallops beneath knit cables.
+        - Inside each column `u`, a compact upward foundation cradle arch rises from the cord to
+          hook Row 1's stitch feet & V-root cleanly with high initial clearance (`>= 0.65 r0`)
+          for both knit (`s = +1`) and purl (`s = -1`).
+        - Flat start (bottom-right) and end/join (bottom-left `cast_on_join`) tuck smoothly inside
+          the outer-column silhouette with zero L-shaped corner protrusion or corner window gap.
+        """
         if not row0_nodes:
             return []
         co_pts: list[_PointRecord] = []
-        # Flat mode: Row 1 runs LTR (j=0 -> N-1), so cast-on runs RTL (j=N-1 -> 0) and connects
-        # around the left edge directly into Row 1 j=0.
-        # Circular mode: cast-on runs LTR (j=0 -> N-1) around 360° and joins Row 1 j=0 at BOR.
+        # Flat mode: Row 1 runs LTR (j=0 -> N-1), so cast-on runs RTL (j=N-1 -> 0, d=-1) and
+        # curves cleanly around the bottom-left edge into Row 1 j=0.
+        # Circular mode: cast-on runs LTR (j=0 -> N-1, d=+1) around 360° and joins Row 1 j=0 at BOR.
         co_ltr = is_circular
+        d = 1.0 if co_ltr else -1.0
         ordered_co = row0_nodes if co_ltr else list(reversed(row0_nodes))
+        n_co_stitches = len(ordered_co)
+        v_co = -0.40
+        n_co = 0.88 * depth_z
 
         for step_co, node in enumerate(ordered_co):
             u = node.u
             du = node.du_unit
             s = float(_stitch_sign(node.stitch))
-            # Canonical LTR 7-point braided thumb-loop cradling Row 1's foot & emerging neck:
-            # - Front wrap at v=-0.22 (+0.90*s*dz) crosses in front of Row 1's back foot (-s*dz).
-            # - Back crown at v=+0.14 (-0.95*s*dz) hooks behind Row 1's front V-root (+s*dz).
-            # - Alternating +-0.40*s*dz bottom cord forms an authentic braided cast-on edge.
-            unit_specs = [
-                (u - 0.45 * du, -0.44, +0.40 * s * depth_z),
-                (u - 0.25 * du, -0.22, +0.90 * s * depth_z),
-                (u - 0.23 * du, +0.06, -0.65 * s * depth_z),
-                (u, +0.14, -0.95 * s * depth_z),
-                (u + 0.23 * du, +0.06, -0.65 * s * depth_z),
-                (u + 0.25 * du, -0.22, +0.90 * s * depth_z),
-                (u + 0.45 * du, -0.44, -0.40 * s * depth_z),
+            is_first_flat = (not co_ltr) and (step_co == 0)
+            is_last_flat = (not co_ltr) and (step_co == n_co_stitches - 1)
+
+            # Front horizontal cord entry -> continuous front cord across stitch width ->
+            # upward cradle arch wrapping outside Row 1's narrow +-0.155*du V-root ->
+            # back horizontal cord -> smooth bottom-rim wrap to next stitch's front cord.
+            entry_u = u - (0.30 if is_first_flat else 0.44) * d * du
+            entry_v = -0.38 if is_first_flat else v_co
+            entry_n = 0.62 * depth_z if is_first_flat else n_co
+            sh_out = 0.29 if is_last_flat else 0.31
+
+            unit_specs: list[tuple[float, float, float]] = [
+                (entry_u, entry_v, entry_n),
+                (u + 0.18 * d * du, v_co, n_co),
+                (u + sh_out * d * du, -0.14, +0.85 * s * depth_z),
+                (u + 0.28 * d * du, +0.10, -0.85 * s * depth_z),
+                (u, +0.18, -0.95 * s * depth_z),
+                (u - 0.28 * d * du, +0.10, -0.85 * s * depth_z),
+                (u - 0.31 * d * du, -0.14, +0.85 * s * depth_z),
+                (u - 0.18 * d * du, v_co, -n_co),
             ]
-            if not co_ltr:
-                unit_specs.reverse()
-                if step_co == 0:
-                    # Start flat cast-on cleanly at col N's outer-right shoulder without a
-                    # dangling bottom tail (keeps left/right symmetry and eliminates corner knob).
-                    unit_specs = [
-                        (u + 0.38 * du, -0.22, +0.65 * s * depth_z),
-                        *unit_specs[2:],
-                    ]
+            if is_last_flat:
+                # Finish flat cast-on cleanly inside col 0's left silhouette without protruding.
+                unit_specs.append((u + 0.26 * d * du, v_co, -0.85 * depth_z))
+            else:
+                unit_specs.append((u + 0.26 * d * du, v_co, -n_co))
+                unit_specs.append((u + 0.42 * d * du, v_co - 0.05, 0.0))
+
             for u_v, v_v, n_v in unit_specs:
                 cx, cy, cz = mapper.to_xyz(u_v, v_v, n_v)
                 co_pts.append(
@@ -1227,11 +1249,11 @@ def generate_shaped_or_circular_topology(
                     )
                 )
 
-        # Smooth transition from cast-on end into Row 1 j=0's left sinker.
+        # Smooth, tucked transition from cast-on end into Row 1 j=0's left sinker.
         first_node = row0_nodes[0]
         s0 = float(_stitch_sign(first_node.stitch))
         if is_circular:
-            jx, jy, jz = mapper.to_xyz(math.pi, -0.30, -1.35 * depth_z)
+            jx, jy, jz = mapper.to_xyz(math.pi, -0.26, -1.25 * depth_z)
             co_pts.append(
                 _PointRecord(
                     x=jx,
@@ -1250,10 +1272,13 @@ def generate_shaped_or_circular_topology(
                 )
             )
         else:
+            # Rounded bottom-left transition tucked flush with col 0's left silhouette:
+            # smoothly blends from back cord (-0.85*dz) to Row 1 col 0's sinker (-s0*dz).
+            join_n = -0.90 * depth_z if s0 > 0.0 else -0.35 * depth_z
             tx, ty, tz = mapper.to_xyz(
-                first_node.u - 0.40 * first_node.du_unit,
-                -0.28,
-                -0.55 * s0 * depth_z,
+                first_node.u - 0.41 * first_node.du_unit,
+                -0.33,
+                join_n,
             )
             co_pts.append(
                 _PointRecord(

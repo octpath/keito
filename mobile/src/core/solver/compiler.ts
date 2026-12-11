@@ -636,20 +636,48 @@ export function compileRelaxationProblem(
         const coPts = coByCol.get(colK)!;
         const r0Pts = r0ByCol.get(colK);
         if (!r0Pts || r0Pts.length === 0) continue;
-        const coMid = coPts[Math.floor(coPts.length / 2)];
-        let bestIdx = r0Pts[0];
-        let bestD = Infinity;
-        for (const idx of r0Pts) {
-          const d = dist3(resampled.points, idx, coMid);
-          if (d < bestD) {
-            bestD = d;
-            bestIdx = idx;
+        // Highest-Y vertex of cast-on stitch k is its upward foundation arch apex
+        // cradling Row 1's V-root; pair symmetrically with both entry and exit legs.
+        let coMid = coPts[0];
+        let bestY = resampled.points[coMid * 3 + 1];
+        for (let k = 1; k < coPts.length; k++) {
+          const idx = coPts[k];
+          const y = resampled.points[idx * 3 + 1];
+          if (y > bestY) {
+            bestY = y;
+            coMid = idx;
           }
         }
-        tetherAList.push(coMid);
-        tetherBList.push(bestIdx);
-        tetherDistList.push(clamp(bestD, 0.85 * r0, 1.85 * r0));
-        tetherKList.push(cfg.kEdgeInterlock);
+        const halfR0 = Math.max(1, Math.floor(r0Pts.length / 2));
+        let r0Left = r0Pts[0];
+        let bestDL = Infinity;
+        for (let k = 0; k < halfR0; k++) {
+          const idx = r0Pts[k];
+          const d = dist3(resampled.points, idx, coMid);
+          if (d < bestDL) {
+            bestDL = d;
+            r0Left = idx;
+          }
+        }
+        let r0Right = r0Pts[halfR0 < r0Pts.length ? halfR0 : 0];
+        let bestDR = Infinity;
+        for (let k = halfR0 < r0Pts.length ? halfR0 : 0; k < r0Pts.length; k++) {
+          const idx = r0Pts[k];
+          const d = dist3(resampled.points, idx, coMid);
+          if (d < bestDR) {
+            bestDR = d;
+            r0Right = idx;
+          }
+        }
+        for (const [r0Anchor, dInit] of [
+          [r0Left, bestDL],
+          [r0Right, bestDR],
+        ] as const) {
+          tetherAList.push(coMid);
+          tetherBList.push(r0Anchor);
+          tetherDistList.push(clamp(dInit, 0.85 * r0, 1.85 * r0));
+          tetherKList.push(cfg.kEdgeInterlock);
+        }
       }
 
       if (isCircular && coAllIdx.length > 0) {
@@ -1177,7 +1205,7 @@ export function computePhysicsCacheKey(
     .join("\n");
 
   const payload = [
-    "v8",
+    "v9",
     patch.knittingMode,
     patch.bottomEdge,
     patch.topEdge,

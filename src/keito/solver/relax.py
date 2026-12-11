@@ -1024,17 +1024,25 @@ def relax_centerline(
                 r0_pts_k = r0_by_col.get(col_k)
                 if not r0_pts_k:
                     continue
-                # Middle vertex of cast-on stitch k is its crown apex behind Row 1's V-root.
-                co_mid = co_pts_k[len(co_pts_k) // 2]
+                # Highest-Y vertex of cast-on stitch k is its upward foundation arch apex
+                # cradling Row 1's V-root; pair symmetrically with both entry and exit legs
+                # of Row 1 stitch k so Row 1 stays centered with zero lateral tilt.
+                co_mid = max(co_pts_k, key=lambda idx: float(resampled.points[idx, 1]))
                 co_pt = resampled.points[co_mid]
-                r0_anchor = min(
-                    r0_pts_k,
+                half_r0 = max(1, len(r0_pts_k) // 2)
+                r0_left = min(
+                    r0_pts_k[:half_r0],
                     key=lambda idx: float(np.linalg.norm(resampled.points[idx] - co_pt)),
                 )
-                d_init = float(np.linalg.norm(resampled.points[r0_anchor] - co_pt))
-                ei_a.append(co_mid)
-                ei_b.append(r0_anchor)
-                ei_d.append(float(np.clip(d_init, 0.85 * r0, 1.85 * r0)))
+                r0_right = min(
+                    r0_pts_k[half_r0:],
+                    key=lambda idx: float(np.linalg.norm(resampled.points[idx] - co_pt)),
+                )
+                for r0_anchor in (r0_left, r0_right):
+                    d_init = float(np.linalg.norm(resampled.points[r0_anchor] - co_pt))
+                    ei_a.append(co_mid)
+                    ei_b.append(r0_anchor)
+                    ei_d.append(float(np.clip(d_init, 0.85 * r0, 1.85 * r0)))
 
             if is_circular and co_all_idx:
                 co_np = np.asarray(co_all_idx, dtype=np.int64)

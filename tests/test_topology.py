@@ -848,8 +848,9 @@ class TestPhase32ShapingAndCircularTopology:
         assert int(np.sum(topo_f.is_pinned)) == 0
         co_f = [i for i, k in enumerate(topo_f.point_kind) if k == "cast_on"]
         bo_f = [i for i, k in enumerate(topo_f.point_kind) if k == "bind_off"]
-        # First flat cast-on stitch omits the dangling tail (6 pts); remaining stitches use 7 pts.
-        assert len(co_f) == 10 * 7 - 1
+        # Flat Long-Tail cast-on: interior/first stitches use 10 pts, last stitch omits wrap
+        # past col 0 (9 pts) -> 10 * N - 1 points total.
+        assert len(co_f) == 10 * 10 - 1
         assert len(bo_f) == 9 * 17 + 13
         assert all(not topo_f.is_dummy[i] for i in co_f + bo_f)
         min_df, _ = min_non_adjacent_segment_distance(topo_f.points)
@@ -867,7 +868,7 @@ class TestPhase32ShapingAndCircularTopology:
         assert int(np.sum(topo_c.is_dummy)) == 0
         co_c = [i for i, k in enumerate(topo_c.point_kind) if k == "cast_on"]
         bo_c = [i for i, k in enumerate(topo_c.point_kind) if k == "bind_off"]
-        assert len(co_c) == 24 * 7
+        assert len(co_c) == 24 * 10
         assert len(bo_c) == 24 * 17
         min_dc, _ = min_non_adjacent_segment_distance(topo_c.points)
         assert min_dc > 0.10 * r0
