@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 490" width="980" height="490">
+  <rect x="2.0" y="2.0" width="976.0" height="486.0" rx="12.0" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.50"/>
+  <rect x="14.0" y="12.0" width="952.0" height="56.0" rx="8.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="1.00"/>
+  <text x="28.0" y="35.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="16.5" font-weight="700" fill="#0F172A" text-anchor="start">本体 Ω ループの親子インターロック構造（RS 正面投影 ＋ 前後 Z 交差）</text>
+  <text x="28.0" y="56.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="12.0" font-weight="400" fill="#475569" text-anchor="start">下段（Row r）の広い頭頂・肩に対し、上段（Row r+1）の狭い V 字脚根元と足元が裏→表を交互にくぐって噛み合う</text>
+  <rect x="296.0" y="78.0" width="388.0" height="396.0" rx="8.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.20"/>
+  <rect x="308.0" y="88.0" width="364.0" height="28.0" rx="5.0" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.00"/>
+  <line x1="318.0" y1="102.0" x2="340.0" y2="102.0" stroke="#EA580C" stroke-width="6.00" stroke-linecap="round"/>
+  <text x="346.0" y="106.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.0" font-weight="700" fill="#9A3412" text-anchor="start">Row r+1 (+Z 表)</text>
+  <line x1="440.0" y1="102.0" x2="462.0" y2="102.0" stroke="#2563EB" stroke-width="6.00" stroke-linecap="round"/>
+  <text x="468.0" y="106.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.0" font-weight="700" fill="#1E40AF" text-anchor="start">Row r (+Z 表)</text>
+  <line x1="554.0" y1="102.0" x2="576.0" y2="102.0" stroke="#64748B" stroke-width="5.50" stroke-linecap="round" stroke-dasharray="4 4"/>
+  <text x="582.0" y="106.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.0" font-weight="600" fill="#475569" text-anchor="start">裏側 (-Z 通過)</text>
+  <line x1="490.0" y1="124.0" x2="490.0" y2="428.0" stroke="#CBD5E1" stroke-width="1.10" stroke-linecap="round" stroke-dasharray="4 4"/>
+  <line x1="444.0" y1="134.0" x2="444.0" y2="405.0" stroke="#FED7AA" stroke-width="1.00" stroke-linecap="round" stroke-dasharray="3 3"/>
+  <line x1="536.0" y1="134.0" x2="536.0" y2="405.0" stroke="#FED7AA" stroke-width="1.00" stroke-linecap="round" stroke-dasharray="3 3"/>
+  <line x1="394.0" y1="134.0" x2="394.0" y2="405.0" stroke="#BFDBFE" stroke-width="1.00" stroke-linecap="round" stroke-dasharray="3 3"/>
+  <line x1="586.0" y1="134.0" x2="586.0" y2="405.0" stroke="#BFDBFE" stroke-width="1.00" stroke-linecap="round" stroke-dasharray="3 3"/>
+  <line x1="314.0" y1="448.0" x2="666.0" y2="448.0" stroke="#64748B" stroke-width="1.30" stroke-linecap="round"/>
+  <polygon points="666.0,448.0 659.7,451.0 659.7,445.0" fill="#64748B"/>
+  <text x="662.0" y="464.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.5" font-weight="600" fill="#475569" text-anchor="end">+X（目方向 u）</text>
+  <line x1="314.0" y1="448.0" x2="314.0" y2="130.0" stroke="#64748B" stroke-width="1.30" stroke-linecap="round"/>
+  <polygon points="314.0,130.0 317.0,136.3 311.0,136.3" fill="#64748B"/>
+  <text x="321.0" y="140.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.5" font-weight="600" fill="#475569" text-anchor="start">+Y（段方向 v）</text>
+  <line x1="444.0" y1="150.0" x2="536.0" y2="150.0" stroke="#C2410C" stroke-width="1.20" stroke-linecap="round"/>
+  <polygon points="536.0,150.0 529.7,153.0 529.7,147.0" fill="#C2410C"/>
+  <polygon points="444.0,150.0 450.3,147.0 450.3,153.0" fill="#C2410C"/>
+  <text x="490.0" y="143.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.2" font-weight="700" fill="#9A3412" text-anchor="middle">狭い根元 ±0.155 du</text>
+  <line x1="394.0" y1="416.0" x2="586.0" y2="416.0" stroke="#1D4ED8" stroke-width="1.20" stroke-linecap="round"/>
+  <polygon points="586.0,416.0 579.7,419.0 579.7,413.0" fill="#1D4ED8"/>
+  <polygon points="394.0,416.0 400.3,413.0 400.3,419.0" fill="#1D4ED8"/>
+  <text x="490.0" y="432.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.2" font-weight="700" fill="#1E40AF" text-anchor="middle">広い下段肩 ±0.32 du</text>
+  <path d="M 394.0 248 C 403.0 172, 577.0 172, 586.0 248" fill="none" stroke="#3B66B0" stroke-width="12.00" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 394.0 248 C 403.0 172, 577.0 172, 586.0 248" fill="none" stroke="#F8FAFC" stroke-width="2.64" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 5" opacity="0.55"/>
+  <path d="M 328 334 C 364 334, 426 332, 444.0 274" fill="none" stroke="#B45309" stroke-width="12.00" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 328 334 C 364 334, 426 332, 444.0 274" fill="none" stroke="#F8FAFC" stroke-width="2.64" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 5" opacity="0.55"/>
+  <path d="M 536.0 274 C 554 332, 616 334, 652 334" fill="none" stroke="#B45309" stroke-width="12.00" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 536.0 274 C 554 332, 616 334, 652 334" fill="none" stroke="#F8FAFC" stroke-width="2.64" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 5" opacity="0.55"/>
+  <path d="M 422 396 C 394.0 356, 394.0 288, 394.0 248" fill="none" stroke="#FFFFFF" stroke-width="19.50" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 422 396 C 394.0 356, 394.0 288, 394.0 248" fill="none" stroke="#2563EB" stroke-width="12.50" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 422 396 C 394.0 356, 394.0 288, 394.0 248" fill="none" stroke="#FFFFFF" stroke-width="2.50" stroke-linecap="round" stroke-linejoin="round" opacity="0.32"/>
+  <path d="M 586.0 248 C 586.0 288, 586.0 356, 558 396" fill="none" stroke="#FFFFFF" stroke-width="19.50" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 586.0 248 C 586.0 288, 586.0 356, 558 396" fill="none" stroke="#2563EB" stroke-width="12.50" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 586.0 248 C 586.0 288, 586.0 356, 558 396" fill="none" stroke="#FFFFFF" stroke-width="2.50" stroke-linecap="round" stroke-linejoin="round" opacity="0.32"/>
+  <path d="M 444.0 274 C 440 232, 422 180, 408 130" fill="none" stroke="#FFFFFF" stroke-width="19.50" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 444.0 274 C 440 232, 422 180, 408 130" fill="none" stroke="#EA580C" stroke-width="12.50" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 444.0 274 C 440 232, 422 180, 408 130" fill="none" stroke="#FFFFFF" stroke-width="2.50" stroke-linecap="round" stroke-linejoin="round" opacity="0.32"/>
+  <path d="M 536.0 274 C 540 232, 558 180, 572 130" fill="none" stroke="#FFFFFF" stroke-width="19.50" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 536.0 274 C 540 232, 558 180, 572 130" fill="none" stroke="#EA580C" stroke-width="12.50" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 536.0 274 C 540 232, 558 180, 572 130" fill="none" stroke="#FFFFFF" stroke-width="2.50" stroke-linecap="round" stroke-linejoin="round" opacity="0.32"/>
+  <rect x="16.0" y="86.0" width="260.0" height="48.0" rx="6.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.00"/>
+  <rect x="16.0" y="91.0" width="3.5" height="38.0" rx="1.5" fill="#EA580C"/>
+  <text x="27.0" y="105.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.6" font-weight="700" fill="#0F172A" text-anchor="start">上段 Row r+1 正立 V 字脚（+Z）</text>
+  <text x="27.0" y="123.5" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.3" font-weight="400" fill="#475569" text-anchor="start">根元 ±0.155 du から上へ開く表目 V 字</text>
+  <path d="M 276.0 110.0 L 290.0 110.0 L 416.0 156.0" fill="none" stroke="#64748B" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="416.0" cy="156.0" r="3.2" fill="#EA580C" stroke="#FFFFFF" stroke-width="1.20"/>
+  <rect x="16.0" y="186.0" width="260.0" height="48.0" rx="6.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.00"/>
+  <rect x="16.0" y="191.0" width="3.5" height="38.0" rx="1.5" fill="#EA580C"/>
+  <text x="27.0" y="205.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.6" font-weight="700" fill="#0F172A" text-anchor="start">交差①：上段根元が手前（+Z &gt; -Z）</text>
+  <text x="27.0" y="223.5" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.3" font-weight="400" fill="#475569" text-anchor="start">Row r 頭頂 (-Z) の内側から表へ出る</text>
+  <path d="M 276.0 210.0 L 290.0 210.0 L 431.0 198.0" fill="none" stroke="#64748B" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="431.0" cy="198.0" r="3.2" fill="#EA580C" stroke="#FFFFFF" stroke-width="1.20"/>
+  <rect x="16.0" y="286.0" width="260.0" height="48.0" rx="6.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.00"/>
+  <rect x="16.0" y="291.0" width="3.5" height="38.0" rx="1.5" fill="#2563EB"/>
+  <text x="27.0" y="305.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.6" font-weight="700" fill="#0F172A" text-anchor="start">交差②：下段広い肩が手前（+Z &gt; -Z）</text>
+  <text x="27.0" y="323.5" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.3" font-weight="400" fill="#475569" text-anchor="start">Row r+1 足元 (-Z) を表から押さえ保持</text>
+  <path d="M 276.0 310.0 L 290.0 310.0 L 394.0 320.0" fill="none" stroke="#64748B" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="394.0" cy="320.0" r="3.2" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.20"/>
+  <rect x="16.0" y="386.0" width="260.0" height="48.0" rx="6.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.00"/>
+  <rect x="16.0" y="391.0" width="3.5" height="38.0" rx="1.5" fill="#2563EB"/>
+  <text x="27.0" y="405.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.6" font-weight="700" fill="#0F172A" text-anchor="start">下段 Row r 広幅ショルダー（+Z）</text>
+  <text x="27.0" y="423.5" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.3" font-weight="400" fill="#475569" text-anchor="start">幅 ±0.32 du で上段のすっぽ抜けを阻止</text>
+  <path d="M 276.0 410.0 L 290.0 410.0 L 403.0 368.0" fill="none" stroke="#64748B" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="403.0" cy="368.0" r="3.2" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.20"/>
+  <rect x="704.0" y="86.0" width="260.0" height="48.0" rx="6.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.00"/>
+  <rect x="704.0" y="91.0" width="3.5" height="38.0" rx="1.5" fill="#3B66B0"/>
+  <text x="715.0" y="105.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.6" font-weight="700" fill="#0F172A" text-anchor="start">下段 Row r 頭頂アーチ（-Z 裏）</text>
+  <text x="715.0" y="123.5" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.3" font-weight="400" fill="#475569" text-anchor="start">v = r + 1.28, ±0.29 du で裏を通過</text>
+  <path d="M 704.0 110.0 L 690.0 110.0 L 552.0 194.0" fill="none" stroke="#64748B" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="552.0" cy="194.0" r="3.2" fill="#3B66B0" stroke="#FFFFFF" stroke-width="1.20"/>
+  <rect x="704.0" y="186.0" width="260.0" height="48.0" rx="6.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.00"/>
+  <rect x="704.0" y="191.0" width="3.5" height="38.0" rx="1.5" fill="#0F172A"/>
+  <text x="715.0" y="205.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.6" font-weight="700" fill="#0F172A" text-anchor="start">幾何双対クリアランス設計</text>
+  <text x="715.0" y="223.5" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.3" font-weight="400" fill="#475569" text-anchor="start">根元 0.155 &lt; 頭頂 0.29 &lt; 肩 0.32 du</text>
+  <rect x="704.0" y="286.0" width="260.0" height="48.0" rx="6.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.00"/>
+  <rect x="704.0" y="291.0" width="3.5" height="38.0" rx="1.5" fill="#B45309"/>
+  <text x="715.0" y="305.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.6" font-weight="700" fill="#0F172A" text-anchor="start">上段 Row r+1 足元・シンカー（-Z）</text>
+  <text x="715.0" y="323.5" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.3" font-weight="400" fill="#475569" text-anchor="start">隣目へ渡る糸（下段の広い肩の裏を通過）</text>
+  <path d="M 704.0 310.0 L 690.0 310.0 L 624.0 333.0" fill="none" stroke="#64748B" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="624.0" cy="333.0" r="3.2" fill="#B45309" stroke="#FFFFFF" stroke-width="1.20"/>
+  <rect x="704.0" y="386.0" width="260.0" height="48.0" rx="6.0" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.00"/>
+  <rect x="704.0" y="391.0" width="3.5" height="38.0" rx="1.5" fill="#475569"/>
+  <text x="715.0" y="405.0" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="11.6" font-weight="700" fill="#0F172A" text-anchor="start">表裏符号 s（k: +1 / p: -1）</text>
+  <text x="715.0" y="423.5" font-family="system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif" font-size="10.3" font-weight="400" fill="#475569" text-anchor="start">裏目 p では全交差の +Z と -Z が反転</text>
+</svg>
