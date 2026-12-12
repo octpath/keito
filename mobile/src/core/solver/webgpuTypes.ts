@@ -10,6 +10,7 @@ export interface GPUAdapterLike {
 }
 
 export interface GPUDeviceLike {
+  readonly limits?: Record<string, number>;
   readonly queue: GPUQueueLike;
   readonly lost: Promise<{ reason: string; message: string }>;
   createBuffer(descriptor: {

@@ -589,10 +589,22 @@ export function buildYarnMesh(
 ): BuiltYarnScene {
   const radialSegs =
     options.radialSegments ??
-    (resampled.numPoints > 25000 ? 6 : resampled.numPoints > 16000 ? 8 : 10);
+    (resampled.numPoints > 100000
+      ? 5
+      : resampled.numPoints > 25000
+        ? 6
+        : resampled.numPoints > 16000
+          ? 8
+          : 10);
   const subdiv = Math.max(
     1,
-    Math.min(4, Math.round(options.subdivisions ?? (resampled.numPoints > 16000 ? 2 : 3))),
+    Math.min(
+      4,
+      Math.round(
+        options.subdivisions ??
+          (resampled.numPoints > 50000 ? 1 : resampled.numPoints > 16000 ? 2 : 3),
+      ),
+    ),
   );
   const ringStride = radialSegs + 1;
 

@@ -276,7 +276,8 @@ export async function runCpuRelaxationAsync(
   problem: CompiledRelaxationProblem,
   options: CpuRelaxationLoopOptions & { yieldInterval?: number } = {},
 ): Promise<SolverRunResult> {
-  const yieldInterval = Math.max(1, options.yieldInterval ?? 20);
+  const defaultYield = problem.numPoints > 80_000 ? 1 : problem.numPoints > 25_000 ? 3 : 20;
+  const yieldInterval = Math.max(1, options.yieldInterval ?? defaultYield);
   const stepper = new CpuRelaxationStepper(problem, options);
   for (let start = 0; start < stepper.iterations; start += yieldInterval) {
     const cont = stepper.runRange(start, start + yieldInterval);
@@ -317,7 +318,15 @@ export class CpuWorkerSolver implements PhysicsSolverBackend {
       quality: options.quality,
       alreadyResolvedConfig: options.alreadyResolvedConfig,
     });
-    const snapshotInterval = options.snapshotInterval ?? 12;
+    const rawInterval = options.snapshotInterval ?? 12;
+    // Keep progress bar & cancellation responsive on large meshes (>25k / >80k verts)
+    // while leaving normal swatches (<=25k verts) 100% unchanged.
+    const snapshotInterval =
+      problem.numPoints > 80_000
+        ? Math.min(rawInterval, 1)
+        : problem.numPoints > 25_000
+          ? Math.min(rawInterval, 2)
+          : rawInterval;
 
     // Browser path: run in dedicated module Web Worker so UI stays locked at 60fps
     if (typeof Worker !== "undefined") {

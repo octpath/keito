@@ -4,7 +4,7 @@
  */
 
 import type { CompiledRelaxationProblem } from "./compiler.ts";
-import { runCpuRelaxationSync } from "./cpuSolver.ts";
+import { runCpuRelaxationAsync, runCpuRelaxationSync } from "./cpuSolver.ts";
 
 interface WorkerRunMessage {
   readonly type: "run";
@@ -22,17 +22,44 @@ workerScope.onmessage = (ev: MessageEvent<WorkerRunMessage>) => {
   const msg = ev.data;
   if (!msg || msg.type !== "run") return;
 
+  const onProgress = (event: import("./types.ts").SolverProgressEvent) => {
+    const transfer: Transferable[] = [];
+    if (event.snapshotPositions) {
+      transfer.push(event.snapshotPositions.buffer);
+    }
+    workerScope.postMessage({ type: "progress", jobId: msg.jobId, event }, transfer);
+  };
+
+  // For large meshes (>25k verts), yield between chunks inside the Worker so progress
+  // messages flush promptly to the UI thread and large-hat progress never looks stalled.
+  if (msg.problem.numPoints > 25_000) {
+    const yieldInterval = msg.problem.numPoints > 80_000 ? 1 : 2;
+    void runCpuRelaxationAsync(msg.problem, {
+      snapshotInterval: msg.snapshotInterval,
+      yieldInterval,
+      backendLabel: "cpu-worker",
+      onProgress,
+    })
+      .then((result) => {
+        workerScope.postMessage({ type: "done", jobId: msg.jobId, result }, [
+          result.positions.buffer,
+        ]);
+      })
+      .catch((err: unknown) => {
+        workerScope.postMessage({
+          type: "error",
+          jobId: msg.jobId,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      });
+    return;
+  }
+
   try {
     const result = runCpuRelaxationSync(msg.problem, {
       snapshotInterval: msg.snapshotInterval,
       backendLabel: "cpu-worker",
-      onProgress: (event) => {
-        const transfer: Transferable[] = [];
-        if (event.snapshotPositions) {
-          transfer.push(event.snapshotPositions.buffer);
-        }
-        workerScope.postMessage({ type: "progress", jobId: msg.jobId, event }, transfer);
-      },
+      onProgress,
     });
     workerScope.postMessage({ type: "done", jobId: msg.jobId, result }, [result.positions.buffer]);
   } catch (err) {

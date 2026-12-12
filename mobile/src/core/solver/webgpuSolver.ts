@@ -24,7 +24,7 @@ import {
 } from "./compiler.ts";
 import { computeStepSchedule, CpuWorkerSolver } from "./cpuSolver.ts";
 import { EnergyWorkspace, evaluateEnergyAndGradient, type EnergyBreakdown } from "./energy.ts";
-import { SpatialHashGrid } from "./spatialHash.ts";
+import { SpatialHashGrid, type NeighborPairBuffer } from "./spatialHash.ts";
 import type {
   PhysicsSolverBackend,
   SolverBackendKind,
@@ -38,6 +38,7 @@ import {
   GPU_MAP_MODE,
   GPU_SHADER_STAGE,
   type GPUBindGroupLayoutLike,
+  type GPUBindGroupLike,
   type GPUBufferLike,
   type GPUComputePipelineLike,
   type GPUDeviceLike,
@@ -262,11 +263,16 @@ fn addGrad(idx: u32, val: f32) {
 }
 
 @compute @workgroup_size(${WORKGROUP_SIZE})
-fn csContact(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let p = gid.x;
-  if (p >= u.numPairs || u.kContactOverR3 <= 0.0) { return; }
+fn csContact(
+  @builtin(global_invocation_id) gid: vec3<u32>,
+  @builtin(num_workgroups) nwg: vec3<u32>,
+) {
+  let p = gid.x + gid.y * (nwg.x * ${WORKGROUP_SIZE}u);
+  let nPairs = min(u.numPairs, arrayLength(&pairI));
+  if (p >= nPairs || u.kContactOverR3 <= 0.0) { return; }
   let i = pairI[p];
   let j = pairJ[p];
+  if (i == j) { return; }
   let i3 = i * 3u;
   let j3 = j * 3u;
   let sz = u.zContactScale;
@@ -909,6 +915,16 @@ function dispatchCount(n: number): number {
   return Math.ceil(n / WORKGROUP_SIZE);
 }
 
+function dispatchCount2D(n: number, maxWorkgroupsPerDim = 65535): [number, number] {
+  const totalWg = Math.ceil(n / WORKGROUP_SIZE);
+  if (totalWg <= maxWorkgroupsPerDim) {
+    return [Math.max(1, totalWg), 1];
+  }
+  const wgX = Math.max(1, maxWorkgroupsPerDim);
+  const wgY = Math.ceil(totalWg / wgX);
+  return [wgX, wgY];
+}
+
 function createStorageBuffer(
   device: GPUDeviceLike,
   data: ArrayBufferView | null,
@@ -1466,21 +1482,64 @@ export class WebGpuSolver implements PhysicsSolverBackend {
         ],
       });
 
-      // Dynamic contact pair buffers (reallocated only if pair capacity grows)
-      let pairBufCap = Math.max(1024, m * 24);
-      let pairIBuf = track(createStorageBuffer(device, null, pairBufCap * 4));
-      let pairJBuf = track(createStorageBuffer(device, null, pairBufCap * 4));
-      let contactBG = device.createBindGroup({
-        layout: pipes.contact.getBindGroupLayout(1),
-        entries: [
-          { binding: 0, resource: { buffer: posBuf } },
-          { binding: 1, resource: { buffer: restLensBuf } },
-          { binding: 2, resource: { buffer: segRadiiBuf } },
-          { binding: 3, resource: { buffer: pairIBuf } },
-          { binding: 4, resource: { buffer: pairJBuf } },
-          { binding: 5, resource: { buffer: gradAtomicBuf } },
-        ],
-      });
+      // Dynamic chunked contact pair buffers:
+      // Keeps every storage binding strictly <= min(device maxStorageBufferBindingSize, 64 MB)
+      // and uses 2D workgroup dispatch so even 30M+ pairs on 96x56 full-size hats never exceed
+      // WebGPU limits (maxStorageBufferBindingSize = 128 MB, maxComputeWorkgroupsPerDimension = 65535).
+      const maxBindingBytes = Math.min(
+        device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024,
+        device.limits?.maxBufferSize ?? 256 * 1024 * 1024,
+      );
+      const maxWorkgroupsPerDim = Math.min(
+        65535,
+        Math.max(1024, device.limits?.maxComputeWorkgroupsPerDimension ?? 65535),
+      );
+      const maxPairsPerChunk = Math.max(
+        65536,
+        Math.floor(Math.min(maxBindingBytes, 64 * 1024 * 1024) / 4),
+      );
+
+      interface ContactChunk {
+        pairI: GPUBufferLike;
+        pairJ: GPUBufferLike;
+        bg: GPUBindGroupLike;
+        cap: number;
+        len: number;
+      }
+
+      const makeContactChunk = (cap: number): ContactChunk => {
+        const pairI = createStorageBuffer(device, null, Math.max(4, cap) * 4);
+        const pairJ = createStorageBuffer(device, null, Math.max(4, cap) * 4);
+        const bg = device.createBindGroup({
+          layout: pipes.contact.getBindGroupLayout(1),
+          entries: [
+            { binding: 0, resource: { buffer: posBuf } },
+            { binding: 1, resource: { buffer: restLensBuf } },
+            { binding: 2, resource: { buffer: segRadiiBuf } },
+            { binding: 3, resource: { buffer: pairI } },
+            { binding: 4, resource: { buffer: pairJ } },
+            { binding: 5, resource: { buffer: gradAtomicBuf } },
+          ],
+        });
+        return { pairI, pairJ, bg, cap, len: 0 };
+      };
+
+      const destroyContactChunk = (chunk: ContactChunk): void => {
+        try {
+          chunk.pairI.destroy();
+        } catch {
+          // ignore
+        }
+        try {
+          chunk.pairJ.destroy();
+        } catch {
+          // ignore
+        }
+      };
+
+      const contactChunks: ContactChunk[] = [
+        makeContactChunk(Math.min(maxPairsPerChunk, Math.max(1024, m * 24))),
+      ];
 
       const hostPos = new Float32Array(problem.posInit);
       const grid = new SpatialHashGrid(m);
@@ -1506,42 +1565,76 @@ export class WebGpuSolver implements PhysicsSolverBackend {
       let cancelled = false;
       const t0 = performance.now();
 
-      for (let stepStart = 0; stepStart < iterations; stepStart += batchMax) {
+      // For ultra-large meshes (>80k verts), submit at most 2 steps per GPU queue.submit() to
+      // prevent mobile GPU TDR watchdog timeouts and keep progress/cancellation responsive,
+      // while still rebuilding the spatial hash strictly every `batchMax` steps.
+      const submitMax = n > 80_000 ? Math.min(2, batchMax) : batchMax;
+      let lastPairs: NeighborPairBuffer = { pairI: new Int32Array(0), pairJ: new Int32Array(0), count: 0 };
+      let activeChunkCount = 0;
+
+      try {
+      for (let stepStart = 0; stepStart < iterations; stepStart += submitMax) {
         if (options.signal?.aborted) {
           cancelled = true;
           break;
         }
 
-        const batchLen = Math.min(batchMax, iterations - stepStart);
+        const stepsToNextRebuild = batchMax - (stepStart % batchMax);
+        const batchLen = Math.min(submitMax, stepsToNextRebuild, iterations - stepStart);
 
-        // 1. Rebuild O(M) spatial hash on CPU from latest hostPos and upload pair buffers
-        const pairs = grid.buildPairs(
-          hostPos,
-          problem.segArcMid,
-          problem.neighborMargin,
-          problem.exclusionArcLen,
-        );
+        // 1. Rebuild O(M) spatial hash on CPU at neighborUpdateInterval boundaries and upload pair chunks
+        if (stepStart % batchMax === 0) {
+          lastPairs = grid.buildPairs(
+            hostPos,
+            problem.segArcMid,
+            problem.neighborMargin,
+            problem.exclusionArcLen,
+          );
+          const pairCountCur = lastPairs.count;
+          if (pairCountCur === 0) {
+            activeChunkCount = 0;
+          } else if (pairCountCur <= maxPairsPerChunk) {
+            // Fast single-chunk path (all normal swatches & 48x30 beanie)
+            activeChunkCount = 1;
+            while (contactChunks.length > 1) {
+              destroyContactChunk(contactChunks.pop()!);
+            }
+            if (pairCountCur > contactChunks[0].cap) {
+              const nextCap = Math.min(maxPairsPerChunk, Math.max(pairCountCur, contactChunks[0].cap * 2));
+              destroyContactChunk(contactChunks[0]);
+              contactChunks[0] = makeContactChunk(nextCap);
+            }
+            contactChunks[0].len = pairCountCur;
+            device.queue.writeBuffer(contactChunks[0].pairI, 0, lastPairs.pairI.subarray(0, pairCountCur));
+            device.queue.writeBuffer(contactChunks[0].pairJ, 0, lastPairs.pairJ.subarray(0, pairCountCur));
+          } else {
+            // Multi-chunk path (e.g. 96x56 full-size hat with 23M-33M pairs):
+            // Full chunks have exact cap === maxPairsPerChunk; final tail chunk has exact size === len
+            // so WGSL `arrayLength(&pairI)` matches every chunk length with zero over-read.
+            const numChunks = Math.ceil(pairCountCur / maxPairsPerChunk);
+            activeChunkCount = numChunks;
+            while (contactChunks.length > numChunks) {
+              destroyContactChunk(contactChunks.pop()!);
+            }
+            for (let c = 0; c < numChunks; c++) {
+              const off = c * maxPairsPerChunk;
+              const len = Math.min(maxPairsPerChunk, pairCountCur - off);
+              const isTail = c === numChunks - 1;
+              const desiredCap = isTail ? len : maxPairsPerChunk;
+              if (c >= contactChunks.length) {
+                contactChunks.push(makeContactChunk(desiredCap));
+              } else if (contactChunks[c].cap !== desiredCap) {
+                destroyContactChunk(contactChunks[c]);
+                contactChunks[c] = makeContactChunk(desiredCap);
+              }
+              contactChunks[c].len = len;
+              device.queue.writeBuffer(contactChunks[c].pairI, 0, lastPairs.pairI.subarray(off, off + len));
+              device.queue.writeBuffer(contactChunks[c].pairJ, 0, lastPairs.pairJ.subarray(off, off + len));
+            }
+          }
+        }
+        const pairs = lastPairs;
         const pairCount = pairs.count;
-        if (pairCount > pairBufCap) {
-          pairBufCap = Math.max(pairCount, pairBufCap * 2);
-          pairIBuf = track(createStorageBuffer(device, null, pairBufCap * 4));
-          pairJBuf = track(createStorageBuffer(device, null, pairBufCap * 4));
-          contactBG = device.createBindGroup({
-            layout: pipes.contact.getBindGroupLayout(1),
-            entries: [
-              { binding: 0, resource: { buffer: posBuf } },
-              { binding: 1, resource: { buffer: restLensBuf } },
-              { binding: 2, resource: { buffer: segRadiiBuf } },
-              { binding: 3, resource: { buffer: pairIBuf } },
-              { binding: 4, resource: { buffer: pairJBuf } },
-              { binding: 5, resource: { buffer: gradAtomicBuf } },
-            ],
-          });
-        }
-        if (pairCount > 0) {
-          device.queue.writeBuffer(pairIBuf, 0, pairs.pairI.subarray(0, pairCount));
-          device.queue.writeBuffer(pairJBuf, 0, pairs.pairJ.subarray(0, pairCount));
-        }
 
         // Compute initial energy on step 0 (energy-only, no grad)
         if (stepStart === 0) {
@@ -1615,12 +1708,17 @@ export class WebGpuSolver implements PhysicsSolverBackend {
             pass.dispatchWorkgroups(dispatchCount(m - 1));
           }
 
-          // Contact repulsion
-          if (pairCount > 0 && cfg.kContact > 0) {
+          // Contact repulsion (2D dispatch + chunked storage bindings for 30M+ pairs safety)
+          if (activeChunkCount > 0 && cfg.kContact > 0) {
             pass.setPipeline(pipes.contact);
             pass.setBindGroup(0, uniformBG, dynOff);
-            pass.setBindGroup(1, contactBG);
-            pass.dispatchWorkgroups(dispatchCount(pairCount));
+            for (let c = 0; c < activeChunkCount; c++) {
+              const ch = contactChunks[c];
+              if (ch.len <= 0) continue;
+              pass.setBindGroup(1, ch.bg);
+              const [wgX, wgY] = dispatchCount2D(ch.len, maxWorkgroupsPerDim);
+              pass.dispatchWorkgroups(wgX, wgY, 1);
+            }
           }
 
           // Basic boundaries (tethers + diagonal anchors)
@@ -1808,6 +1906,11 @@ export class WebGpuSolver implements PhysicsSolverBackend {
         estimatedYarnLengthM: computeVisibleYarnLengthM(hostPos, problem.isDummy),
         cancelled,
       };
+      } finally {
+        for (const ch of contactChunks) {
+          destroyContactChunk(ch);
+        }
+      }
     } finally {
       for (const b of createdBuffers) {
         try {

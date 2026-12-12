@@ -58,7 +58,7 @@ describe("KEITO-Mobile Presets & Domain Models", () => {
 
   it("loads and round-trips every built-in patch preset from ../examples/patches/", () => {
     const patches = loadPresetPatches();
-    expect(patches.length).toBeGreaterThanOrEqual(11);
+    expect(patches.length).toBeGreaterThanOrEqual(12);
 
     const ids = patches.map((p) => p.id);
     expect(ids).toContain("aran_twin_cables_14x10");
@@ -70,6 +70,15 @@ describe("KEITO-Mobile Presets & Domain Models", () => {
     expect(ids).toContain("basic_stockinette");
     expect(ids).toContain("aran_diamond_15x12");
     expect(ids).toContain("beanie_rib_crown_hat");
+    expect(ids).toContain("cabled_beanie_96x56");
+    const fullBeanie = patches.find((p) => p.id === "cabled_beanie_96x56")!;
+    expect(fullBeanie.patch.numCols).toBe(96);
+    expect(fullBeanie.patch.numRows).toBe(56);
+    expect(fullBeanie.patch.knittingMode).toBe("circular");
+    expect(fullBeanie.patch.bottomEdge).toBe("cast_on");
+    expect(fullBeanie.patch.topEdge).toBe("crown_gather");
+    expect(fullBeanie.patch.rowLiveCounts[0]).toBe(96);
+    expect(fullBeanie.patch.rowLiveCounts[fullBeanie.patch.numRows - 1]).toBe(18);
     expect(ids).toContain("lace_eyelets_motif");
 
     for (const item of patches) {

@@ -142,8 +142,15 @@ def test_save_user_yarn_auto_id_for_presets_and_japanese_names(tmp_path: Path) -
 def test_patch_library_crud_auto_id_and_csv_roundtrip(tmp_path: Path) -> None:
     svc = PatchLibraryService(presets_dir=EXAMPLES_PATCHES, user_dir=tmp_path / "user_patches")
     initial = svc.list_patches()
-    assert len(initial) >= 8
+    assert len(initial) >= 12
     assert all(r.source == "preset" for r in initial)
+    full_hat = svc.get_patch("cabled_beanie_96x56")
+    assert full_hat.num_cols == 96
+    assert full_hat.num_rows == 56
+    assert full_hat.knitting_mode == "circular"
+    assert full_hat.bottom_edge == "cast_on"
+    assert full_hat.top_edge == "crown_gather"
+    assert full_hat.has_cables is True
 
     diamond = svc.get_patch("aran_diamond_15x12")
     assert diamond.num_rows == 12

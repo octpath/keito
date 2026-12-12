@@ -213,4 +213,55 @@ describe("Three.js Yarn Tube Mesh Builder", () => {
       built.dispose();
     }
   }, 30_000);
+
+  it("handles full-size 96x56 cabled beanie (>100k verts) safely with Uint32 indices, auto-scaled mesh, and per-step progress", async () => {
+    const cake = yarns.get("long_gradient_cake_dk")!;
+    const fullBeanie = patches.get("cabled_beanie_96x56")!;
+    const topo = generateTopology(fullBeanie, cake);
+    const res = resampleTopology(topo, cake);
+    expect(res.numPoints).toBeGreaterThan(100_000);
+
+    const prob = compileRelaxationProblem(res, cake, { config: { iterations: 2 } });
+    expect(prob.numPoints).toBe(res.numPoints);
+
+    const built = buildYarnMesh(res, cake);
+    const geom = built.yarnMesh.geometry;
+    const pos = geom.getAttribute("position") as THREE.BufferAttribute;
+    const idx = geom.getIndex()!;
+    // Must use 32-bit indices (>65,535 verts) and auto-scale subdiv=1, radialSegs=5 to stay mobile-safe
+    expect(idx.array).toBeInstanceOf(Uint32Array);
+    expect(pos.count).toBeGreaterThan(65_535);
+    expect(pos.count).toBeLessThan(1_500_000);
+    expect(built.triangleCount).toBeLessThan(2_200_000);
+    expect(Number.isFinite(built.boundingRadius)).toBe(true);
+    expect(built.boundingRadius).toBeGreaterThan(40);
+
+    // Verify zero index overflow and zero NaN on sampled & boundary vertices
+    let maxIdx = 0;
+    for (let i = 0; i < idx.count; i += 97) {
+      const v = idx.getX(i);
+      if (v > maxIdx) maxIdx = v;
+    }
+    expect(maxIdx).toBeLessThan(pos.count);
+    for (let i = 0; i < pos.array.length; i += 101) {
+      expect(Number.isFinite(pos.array[i])).toBe(true);
+    }
+
+    // Run 2 steps via CPU solver and verify per-step progress fires immediately (no frozen UI)
+    const stepsSeen: number[] = [];
+    const rel = await runCpuRelaxationAsync(prob, {
+      snapshotInterval: 1,
+      yieldInterval: 1,
+      onProgress: (ev) => stepsSeen.push(ev.step),
+    });
+    expect(rel.iterations).toBe(2);
+    expect(stepsSeen).toEqual([1, 2]);
+    expect(Number.isFinite(rel.finalEnergy)).toBe(true);
+
+    built.updatePositions(rel.positions);
+    for (let i = 0; i < pos.array.length; i += 101) {
+      expect(Number.isFinite(pos.array[i])).toBe(true);
+    }
+    built.dispose();
+  }, 45_000);
 });
