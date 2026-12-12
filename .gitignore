@@ -16,6 +16,7 @@ outputs/
 *.blend
 *.blend1
 *.webp
+!docs/images/*.webp
 _nmap_*.png
 
 # User local library (keep directory placeholders only)
