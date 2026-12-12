@@ -6,6 +6,7 @@
 
 - **Live Demo — KEITO-Mobile (WebGPU / Three.js Offline PWA)**: https://octpath.github.io/keito/
   - Python / PyTorch / Blender をインストールせず、スマートフォン・タブレット・PC のブラウザ単体で編み図編集・3D 物理緩和・リアルタイム描画を実行できます。
+- **技術アーキテクチャ解説**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 編み図 DAG・多様体トポロジー・力学エネルギー定式化・WebGPU 並列実装・毛糸 PBR／2 層起毛描画の詳細仕様。
 
 | ![アラン・ツインケーブル模様](docs/images/showcase_twin_cables.webp) | ![フルサイズ輪編み模様ニット帽](docs/images/showcase_beanie_hat.webp) | ![アラン・ダイヤ＆ボッブル模様](docs/images/showcase_diamond_bobbles.webp) |
 | :---: | :---: | :---: |
